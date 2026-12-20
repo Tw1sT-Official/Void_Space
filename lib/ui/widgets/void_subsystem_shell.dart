@@ -5,7 +5,6 @@ import '../screens/customizer_screen.dart';
 import '../screens/duplicate_finder_screen.dart';
 import '../screens/tools_screens.dart';
 import '../screens/transfer_hub_screen.dart';
-import '../screens/void_downloader_screen.dart';
 import '../screens/void_editor_hub.dart';
 import '../screens/void_note_screen.dart';
 import '../screens/void_reader_screen.dart';
@@ -102,7 +101,6 @@ class _VoidSubsystemShellState extends State<VoidSubsystemShell> {
         },
         onOpenEditor: () => _jumpTo(VoidEditorHub(state: s)),
         onOpenNote: () => _jumpTo(VoidNoteScreen(state: s)),
-        onOpenDownloader: () => _jumpTo(VoidDownloaderScreen(state: s)),
         onOpenDuplicateFinder: () => _jumpTo(DuplicateImageFinderScreen(state: s)),
         onOpenSafeCleaner: () => _jumpTo(SafeCleanerScreen(state: s)),
         onOpenStorageAnalyzer: () => _jumpTo(

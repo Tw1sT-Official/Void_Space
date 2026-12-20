@@ -822,6 +822,7 @@ class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObse
       final nearby = await Permission.nearbyWifiDevices.isGranted;
       final cam = await Permission.camera.isGranted;
       final notif = await Permission.notification.isGranted;
+      final install = await Permission.requestInstallPackages.isGranted;
       if (!mounted) return;
       setState(() {
         _permStatus['storage'] = manage || storage;
@@ -830,6 +831,7 @@ class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObse
         _permStatus['nearby'] = nearby;
         _permStatus['camera'] = cam;
         _permStatus['notifications'] = notif;
+        _permStatus['install'] = install;
       });
     } catch (_) {}
   }
@@ -1085,10 +1087,18 @@ class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObse
           _permTile(
             icon: Icons.notifications_active_rounded,
             title: 'Notifications',
-            subtitle: 'Void Sound lock-screen controls & download status',
+            subtitle: 'Void Sound lock-screen controls',
             granted: _permStatus['notifications'] ?? false,
             accent: accent,
             onChanged: (v) => _handlePermissionToggle('notifications', v, Permission.notification),
+          ),
+          _permTile(
+            icon: Icons.android_rounded,
+            title: 'Install Unknown Apps',
+            subtitle: 'Installing APKs directly from File Manager',
+            granted: _permStatus['install'] ?? false,
+            accent: accent,
+            onChanged: (v) => _handlePermissionToggle('install', v, Permission.requestInstallPackages),
           ),
           const Divider(color: Colors.white12),
           Padding(
@@ -1110,7 +1120,7 @@ class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObse
                       Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Text('VOID SPACE v0.9', style: TextStyle(color: accent, fontWeight: FontWeight.w900, fontSize: 15, letterSpacing: 1.4)),
+                          Text('VOID SPACE v0.10', style: TextStyle(color: accent, fontWeight: FontWeight.w900, fontSize: 15, letterSpacing: 1.4)),
                           const Text('Offline All-in-One Utility Suite', style: TextStyle(color: Colors.white54, fontSize: 11)),
                         ],
                       ),
@@ -1124,7 +1134,7 @@ class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObse
                     '• Void Reader — Native PDF reader with reading themes & voice reader\n'
                     '• Void Transfer — Local Wi-Fi Radar & View on PC web server\n'
                     '• Void Editor — Built-in text & code editor\n'
-                    '• Void Downloader — Self-updating media link downloader',
+                    '• Void Note — Auto-saving quick scratchpad',
                     style: TextStyle(color: Colors.white70, fontSize: 12, height: 1.45),
                   ),
                   const Divider(color: Colors.white12, height: 22),

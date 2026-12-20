@@ -14,7 +14,6 @@ class VoidSidebar extends StatefulWidget {
   final VoidCallback onOpenTransfer;
   final VoidCallback onOpenEditor;
   final VoidCallback onOpenNote;
-  final VoidCallback onOpenDownloader;
   final VoidCallback onOpenDuplicateFinder;
   final VoidCallback onOpenStorageAnalyzer;
   final VoidCallback? onOpenSafeCleaner;
@@ -35,7 +34,6 @@ class VoidSidebar extends StatefulWidget {
     required this.onOpenTransfer,
     required this.onOpenEditor,
     required this.onOpenNote,
-    required this.onOpenDownloader,
     required this.onOpenDuplicateFinder,
     required this.onOpenStorageAnalyzer,
     this.onOpenSafeCleaner,
@@ -121,7 +119,7 @@ class _VoidSidebarState extends State<VoidSidebar> {
                       borderRadius: BorderRadius.circular(6),
                       border: Border.all(color: accent.withOpacity(0.5)),
                     ),
-                    child: Text('v0.9', style: TextStyle(color: accent, fontSize: 10, fontWeight: FontWeight.bold)),
+                    child: Text('v0.10', style: TextStyle(color: accent, fontSize: 10, fontWeight: FontWeight.bold)),
                   ),
                 ],
               ),
@@ -213,7 +211,6 @@ class _VoidSidebarState extends State<VoidSidebar> {
                       _item(Icons.swap_horiz_rounded, 'Void Transfer', accent, () => _runAndClose(widget.onOpenTransfer)),
                       _item(Icons.code_rounded, 'Void Editor', accent, () => _runAndClose(widget.onOpenEditor)),
                       _item(Icons.sticky_note_2_rounded, 'Void Note', accent, () => _runAndClose(widget.onOpenNote)),
-                      _item(Icons.cloud_download_rounded, 'Void Downloader', accent, () => _runAndClose(widget.onOpenDownloader)),
                     ],
                   ),
                   _buildAccordion(

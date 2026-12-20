@@ -86,7 +86,6 @@ enum VoidTabKind {
   transfer,
   editor,
   note,
-  downloader,
   duplicateFinder,
   storageAnalyzer,
   safeCleaner,
@@ -139,8 +138,6 @@ class ExplorerTab {
         return 'Void Editor';
       case VoidTabKind.note:
         return 'Void Note';
-      case VoidTabKind.downloader:
-        return 'Downloader';
       case VoidTabKind.duplicateFinder:
         return 'Duplicates';
       case VoidTabKind.storageAnalyzer:

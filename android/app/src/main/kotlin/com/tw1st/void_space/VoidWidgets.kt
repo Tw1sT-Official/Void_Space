@@ -41,4 +41,3 @@ class VoidSoundWidget : BaseVoidWidget("sound", "Void Sound", R.drawable.ic_widg
 class VoidReaderWidget : BaseVoidWidget("reader", "Void Reader", R.drawable.ic_widget_reader, 103)
 class VoidTransferWidget : BaseVoidWidget("transfer", "Void Transfer", R.drawable.ic_widget_transfer, 104)
 class VoidEditorWidget : BaseVoidWidget("editor", "Void Editor", R.drawable.ic_widget_editor, 105)
-class VoidDownloaderWidget : BaseVoidWidget("downloader", "Void Downloader", R.drawable.ic_widget_downloader, 106)

@@ -19,7 +19,6 @@ class NativeBridge {
   static const MethodChannel _channel = MethodChannel('com.tw1st.void_space/native');
   static const EventChannel _fftChannel = EventChannel('com.tw1st.void_space/fft');
   static void Function(String target)? _onLaunchTarget;
-  static void Function(double progress, int eta, String line)? _onYtDlpProgress;
   static void Function(bool inPip)? _onPipChanged;
   static void Function(String name, String ip, int port)? _onNsdPeer;
   static bool _handlerRegistered = false;
@@ -33,12 +32,10 @@ class NativeBridge {
 
   static void registerCallbacks({
     void Function(String target)? onLaunchTarget,
-    void Function(double progress, int eta, String line)? onYtDlpProgress,
     void Function(bool inPip)? onPipChanged,
     void Function(String name, String ip, int port)? onNsdPeer,
   }) {
     if (onLaunchTarget != null) _onLaunchTarget = onLaunchTarget;
-    if (onYtDlpProgress != null) _onYtDlpProgress = onYtDlpProgress;
     if (onPipChanged != null) _onPipChanged = onPipChanged;
     if (onNsdPeer != null) _onNsdPeer = onNsdPeer;
     if (!_handlerRegistered) {
@@ -54,13 +51,6 @@ class NativeBridge {
             (m['name'] as String?) ?? 'VoidSpace',
             (m['ip'] as String?) ?? '',
             (m['port'] as num?)?.toInt() ?? 45455,
-          );
-        } else if (call.method == 'onYtDlpProgress' && call.arguments is Map) {
-          final m = call.arguments as Map;
-          _onYtDlpProgress?.call(
-            (m['progress'] as num?)?.toDouble() ?? 0.0,
-            (m['eta'] as num?)?.toInt() ?? 0,
-            (m['line'] as String?) ?? '',
           );
         }
       });
@@ -472,37 +462,5 @@ class NativeBridge {
   static Future<void> ttsStop() async {
     if (!Platform.isAndroid) return;
     try { await _channel.invokeMethod('ttsStop'); } catch (_) {}
-  }
-
-  // --- Self-Updating yt-dlp Engine (Void Downloader) ---
-  static Future<Map<String, dynamic>> ytdlpInit() async {
-    if (!Platform.isAndroid) return {'ok': false, 'error': 'Android only'};
-    return (await _channel.invokeMapMethod<String, dynamic>('ytdlpInit')) ?? {'ok': false};
-  }
-
-  static Future<Map<String, dynamic>> ytdlpUpdate() async {
-    if (!Platform.isAndroid) return {'ok': false, 'error': 'Android only'};
-    return (await _channel.invokeMapMethod<String, dynamic>('ytdlpUpdate')) ?? {'ok': false};
-  }
-
-  static Future<Map<String, dynamic>> ytdlpFetchInfo(String url) async {
-    if (!Platform.isAndroid) return {'ok': false, 'error': 'Android only'};
-    return (await _channel.invokeMapMethod<String, dynamic>('ytdlpFetchInfo', {'url': url})) ?? {'ok': false};
-  }
-
-  static Future<Map<String, dynamic>> ytdlpDownload({
-    required String url,
-    required String outputDir,
-    required bool audioOnly,
-    required String quality,
-  }) async {
-    if (!Platform.isAndroid) return {'ok': false, 'error': 'Android only'};
-    return (await _channel.invokeMapMethod<String, dynamic>('ytdlpDownload', {
-          'url': url,
-          'outputDir': outputDir,
-          'audioOnly': audioOnly,
-          'quality': quality,
-        })) ??
-        {'ok': false};
   }
 }

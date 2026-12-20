@@ -46,9 +46,6 @@ import androidx.core.content.FileProvider
 import com.tom_roush.pdfbox.android.PDFBoxResourceLoader
 import com.tom_roush.pdfbox.pdmodel.PDDocument
 import com.tom_roush.pdfbox.text.PDFTextStripper
-import com.yausername.ffmpeg.FFmpeg
-import com.yausername.youtubedl_android.YoutubeDL
-import com.yausername.youtubedl_android.YoutubeDLRequest
 import io.flutter.embedding.android.FlutterFragmentActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.EventChannel
@@ -81,9 +78,6 @@ class MainActivity : FlutterFragmentActivity() {
     private var pdfBoxDoc: PDDocument? = null
     private var tts: TextToSpeech? = null
     private var ttsReady = false
-
-    // yt-dlp init flag
-    @Volatile private var ytdlpInitialized = false
 
     // Void Transfer Native Wi-Fi / Hotspot / NSD / QR
     private var multicastLock: WifiManager.MulticastLock? = null
@@ -234,7 +228,7 @@ class MainActivity : FlutterFragmentActivity() {
                     ioScope.launch {
                         try {
                             val srcApk = File(applicationInfo.sourceDir)
-                            val outApk = File(cacheDir, "VoidSpace_v0.9.apk")
+                            val outApk = File(cacheDir, "VoidSpace_v0.10.apk")
                             srcApk.copyTo(outApk, overwrite = true)
                             withContext(Dispatchers.Main) {
                                 shareFilesExternal(listOf(outApk.absolutePath))
@@ -667,140 +661,6 @@ class MainActivity : FlutterFragmentActivity() {
                     tts?.stop()
                     result.success(true)
                 }
-
-                // --- Self-Updating yt-dlp Downloader (Void Downloader) ---
-                "ytdlpInit" -> {
-                    ioScope.launch {
-                        try {
-                            ensureYtDlpInit()
-                            val ver = try { YoutubeDL.getInstance().version(applicationContext) } catch (_: Throwable) { "bundled" }
-                            withContext(Dispatchers.Main) { result.success(mapOf("ok" to true, "version" to (ver ?: "ready"))) }
-                        } catch (e: Throwable) {
-                            withContext(Dispatchers.Main) { result.success(mapOf("ok" to false, "error" to (e.message ?: e.javaClass.simpleName))) }
-                        }
-                    }
-                }
-                "ytdlpUpdate" -> {
-                    ioScope.launch {
-                        try {
-                            ensureYtDlpInit()
-                            val status = YoutubeDL.getInstance().updateYoutubeDL(applicationContext, YoutubeDL.UpdateChannel._STABLE)
-                            val ver = try { YoutubeDL.getInstance().version(applicationContext) } catch (_: Throwable) { "updated" }
-                            withContext(Dispatchers.Main) {
-                                result.success(mapOf("ok" to true, "status" to (status?.name ?: "DONE"), "version" to (ver ?: "latest")))
-                            }
-                        } catch (e: Throwable) {
-                            withContext(Dispatchers.Main) {
-                                result.success(mapOf("ok" to false, "error" to (e.message ?: e.javaClass.simpleName)))
-                            }
-                        }
-                    }
-                }
-                "ytdlpFetchInfo" -> {
-                    val url = call.argument<String>("url") ?: ""
-                    ioScope.launch {
-                        try {
-                            ensureYtDlpInit()
-                            val info = YoutubeDL.getInstance().getInfo(url)
-                            val durSec = info.duration
-                            val formats = info.formats ?: emptyList()
-
-                            // Find best audio size estimate
-                            var bestAudioSize = 0L
-                            for (f in formats) {
-                                val vcodec = f.vcodec ?: "none"
-                                val acodec = f.acodec ?: "none"
-                                if (vcodec == "none" && acodec != "none") {
-                                    val sz = if (f.fileSize > 0) f.fileSize else if (f.fileSizeApproximate > 0) f.fileSizeApproximate else ((f.tbr * 1000.0 / 8.0) * durSec).toLong()
-                                    if (sz > bestAudioSize) bestAudioSize = sz
-                                }
-                            }
-                            if (bestAudioSize <= 0 && durSec > 0) {
-                                bestAudioSize = (durSec * 16_000L) // ~128kbps fallback
-                            }
-
-                            val heightMap = linkedMapOf<Int, Long>()
-                            for (f in formats) {
-                                val h = f.height
-                                if (h > 0) {
-                                    val vSz = if (f.fileSize > 0) f.fileSize else if (f.fileSizeApproximate > 0) f.fileSizeApproximate else ((f.tbr * 1000.0 / 8.0) * durSec).toLong()
-                                    val hasAudio = (f.acodec ?: "none") != "none"
-                                    val estTotal = if (hasAudio) vSz else (vSz + bestAudioSize)
-                                    val prev = heightMap[h] ?: 0L
-                                    if (estTotal > prev) heightMap[h] = estTotal
-                                }
-                            }
-
-                            val videoOptions = heightMap.entries
-                                .sortedByDescending { it.key }
-                                .filter { it.key in listOf(2160, 1440, 1080, 720, 480, 360, 240) || heightMap.size <= 5 }
-                                .map { mapOf("quality" to "${it.key}p", "height" to it.key, "sizeBytes" to it.value) }
-
-                            val audioOptions = listOf(
-                                mapOf("quality" to "320kbps", "sizeBytes" to (if (durSec > 0) durSec * 40_000L else bestAudioSize)),
-                                mapOf("quality" to "192kbps", "sizeBytes" to (if (durSec > 0) durSec * 24_000L else bestAudioSize)),
-                                mapOf("quality" to "128kbps", "sizeBytes" to (if (durSec > 0) durSec * 16_000L else bestAudioSize))
-                            )
-
-                            withContext(Dispatchers.Main) {
-                                result.success(mapOf(
-                                    "ok" to true,
-                                    "title" to (info.title ?: "Video"),
-                                    "thumbnail" to (info.thumbnail ?: ""),
-                                    "duration" to durSec,
-                                    "videoOptions" to videoOptions,
-                                    "audioOptions" to audioOptions
-                                ))
-                            }
-                        } catch (e: Throwable) {
-                            withContext(Dispatchers.Main) {
-                                result.success(mapOf("ok" to false, "error" to (e.message ?: e.javaClass.simpleName)))
-                            }
-                        }
-                    }
-                }
-                "ytdlpDownload" -> {
-                    val url = call.argument<String>("url") ?: ""
-                    val outputDir = call.argument<String>("outputDir") ?: Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS).absolutePath
-                    val audioOnly = call.argument<Boolean>("audioOnly") ?: false
-                    val quality = call.argument<String>("quality") ?: "best"
-                    ioScope.launch {
-                        try {
-                            ensureYtDlpInit()
-                            val outFolder = File(outputDir)
-                            if (!outFolder.exists()) outFolder.mkdirs()
-                            val request = YoutubeDLRequest(url)
-                            request.addOption("-o", "${outFolder.absolutePath}/%(title).80s.%(ext)s")
-                            request.addOption("--no-mtime")
-                            if (audioOnly) {
-                                request.addOption("-x")
-                                request.addOption("--audio-format", "mp3")
-                                val kbps = quality.replace("kbps", "").trim()
-                                request.addOption("--audio-quality", if (kbps.isNotEmpty() && kbps.all { it.isDigit() }) "${kbps}K" else "0")
-                            } else {
-                                val hStr = quality.replace("p", "").trim()
-                                if (hStr.isNotEmpty() && hStr.all { it.isDigit() }) {
-                                    request.addOption("-f", "bestvideo[height<=$hStr][ext=mp4]+bestaudio[ext=m4a]/best[height<=$hStr]/best")
-                                } else {
-                                    request.addOption("-f", "bestvideo[ext=mp4]+bestaudio[ext=m4a]/best[ext=mp4]/best")
-                                }
-                                request.addOption("--merge-output-format", "mp4")
-                            }
-                            YoutubeDL.getInstance().execute(request) { progress, etaInSeconds, line ->
-                                runOnUiThread {
-                                    methodChannel?.invokeMethod("onYtDlpProgress", mapOf(
-                                        "progress" to progress.toDouble(),
-                                        "eta" to etaInSeconds,
-                                        "line" to line
-                                    ))
-                                }
-                            }
-                            withContext(Dispatchers.Main) { result.success(mapOf("ok" to true, "dir" to outFolder.absolutePath)) }
-                        } catch (e: Throwable) {
-                            withContext(Dispatchers.Main) { result.success(mapOf("ok" to false, "error" to (e.message ?: e.javaClass.simpleName))) }
-                        }
-                    }
-                }
                 else -> result.notImplemented()
             }
         }
@@ -869,15 +729,6 @@ class MainActivity : FlutterFragmentActivity() {
             out.absolutePath
         } catch (_: Exception) {
             null
-        }
-    }
-
-    @Synchronized
-    private fun ensureYtDlpInit() {
-        if (!ytdlpInitialized) {
-            YoutubeDL.getInstance().init(applicationContext)
-            try { FFmpeg.getInstance().init(applicationContext) } catch (_: Throwable) {}
-            ytdlpInitialized = true
         }
     }
 

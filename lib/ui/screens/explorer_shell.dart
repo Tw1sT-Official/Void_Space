@@ -22,7 +22,6 @@ import 'mx_video_player_screen.dart';
 import 'text_editor_screen.dart';
 import 'tools_screens.dart';
 import 'transfer_hub_screen.dart';
-import 'void_downloader_screen.dart';
 import 'void_editor_hub.dart';
 import 'void_note_screen.dart';
 import 'void_reader_screen.dart';
@@ -92,9 +91,6 @@ class _ExplorerShellState extends State<ExplorerShell> {
         break;
       case 'editor':
         _openEditorHub();
-        break;
-      case 'downloader':
-        _openDownloader();
         break;
     }
   }
@@ -388,7 +384,6 @@ class _ExplorerShellState extends State<ExplorerShell> {
   void _openReader() => widget.state.openFeatureTab(VoidTabKind.reader);
   void _openEditorHub() => widget.state.openFeatureTab(VoidTabKind.editor);
   void _openNote() => widget.state.openFeatureTab(VoidTabKind.note);
-  void _openDownloader() => widget.state.openFeatureTab(VoidTabKind.downloader);
   void _openDuplicateFinder() => widget.state.openFeatureTab(VoidTabKind.duplicateFinder);
 
   void _openTransfer({int initialTab = 0, List<String> files = const []}) {
@@ -981,7 +976,6 @@ class _ExplorerShellState extends State<ExplorerShell> {
           onOpenTransfer: () => _openTransfer(initialTab: 0),
           onOpenEditor: _openEditorHub,
           onOpenNote: _openNote,
-          onOpenDownloader: _openDownloader,
           onOpenDuplicateFinder: _openDuplicateFinder,
           onOpenStorageAnalyzer: () => s.openFeatureTab(VoidTabKind.storageAnalyzer),
           onOpenSafeCleaner: () => s.openFeatureTab(VoidTabKind.safeCleaner),
@@ -1156,8 +1150,6 @@ class _ExplorerShellState extends State<ExplorerShell> {
         return VoidEditorHub(state: s);
       case VoidTabKind.note:
         return VoidNoteScreen(state: s);
-      case VoidTabKind.downloader:
-        return VoidDownloaderScreen(state: s);
       case VoidTabKind.duplicateFinder:
         return DuplicateImageFinderScreen(state: s);
       case VoidTabKind.storageAnalyzer:
@@ -1886,7 +1878,6 @@ class _ExplorerShellState extends State<ExplorerShell> {
               _categoryTile(Icons.swap_horiz_rounded, 'Void Transfer', const Color(0xFF22C55E), () => _openTransfer(initialTab: 0)),
               _categoryTile(Icons.code_rounded, 'Void Editor', const Color(0xFF3A86FF), _openEditorHub),
               _categoryTile(Icons.sticky_note_2_rounded, 'Void Note', const Color(0xFFFFD166), _openNote),
-              _categoryTile(Icons.cloud_download_rounded, 'Downloader', const Color(0xFF06D6A0), _openDownloader),
             ],
           ),
         );
