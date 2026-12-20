@@ -304,10 +304,31 @@ class NativeBridge {
     }
   }
 
-  static Future<bool> authenticateDevice({String title = 'Unlock Void Space', String subtitle = 'Use your phone fingerprint, face, PIN, or pattern'}) async {
+  static Future<Map<String, bool>> getAvailableLockTypes() async {
+    if (!Platform.isAndroid) return {'biometric': false, 'credential': false};
+    try {
+      final m = await _channel.invokeMapMethod<String, dynamic>('getAvailableLockTypes');
+      return {
+        'biometric': (m?['biometric'] as bool?) ?? false,
+        'credential': (m?['credential'] as bool?) ?? false,
+      };
+    } catch (_) {
+      return {'biometric': false, 'credential': false};
+    }
+  }
+
+  static Future<bool> authenticateDevice({
+    String title = 'Unlock Void Space',
+    String subtitle = 'Use your phone fingerprint, face, PIN, or pattern',
+    String lockType = 'any',
+  }) async {
     if (!Platform.isAndroid) return true;
     try {
-      return (await _channel.invokeMethod<bool>('authenticateDevice', {'title': title, 'subtitle': subtitle})) ?? false;
+      return (await _channel.invokeMethod<bool>('authenticateDevice', {
+        'title': title,
+        'subtitle': subtitle,
+        'lockType': lockType,
+      })) ?? false;
     } catch (_) {
       return false;
     }

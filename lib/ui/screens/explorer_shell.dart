@@ -43,6 +43,8 @@ class _ExplorerShellState extends State<ExplorerShell> {
   final _scaffoldKey = GlobalKey<ScaffoldState>();
   bool _homeFeaturesExpanded = false;
   bool _homeToolsExpanded = false;
+  bool _localSearchActive = false;
+  final _localSearchCtrl = TextEditingController();
 
   @override
   void initState() {
@@ -64,6 +66,7 @@ class _ExplorerShellState extends State<ExplorerShell> {
 
   @override
   void dispose() {
+    _localSearchCtrl.dispose();
     widget.state.removeListener(_onUpdate);
     super.dispose();
   }
@@ -297,6 +300,8 @@ class _ExplorerShellState extends State<ExplorerShell> {
   void _showEntryDetailsDialog(FileEntry entry) {
     final accent = widget.state.accentColor;
     final targetDir = entry.isDirectory ? entry.path : p.dirname(entry.path);
+    final folderStatsFuture = entry.isDirectory ? widget.state.computeFolderStats(entry.path) : null;
+
     showDialog(
       context: context,
       builder: (ctx) => AlertDialog(
@@ -314,10 +319,32 @@ class _ExplorerShellState extends State<ExplorerShell> {
             if (!entry.isDirectory) ...[
               Text('Size: ${formatBytes(entry.size)}', style: const TextStyle(color: Colors.white70, fontSize: 12)),
               const SizedBox(height: 6),
+            ] else ...[
+              FutureBuilder<({int totalBytes, int files, int folders})>(
+                future: folderStatsFuture,
+                builder: (_, snap) {
+                  if (!snap.hasData) {
+                    return const Padding(
+                      padding: EdgeInsets.only(bottom: 6),
+                      child: Text('Calculating size & item count...', style: TextStyle(color: Colors.white54, fontSize: 12)),
+                    );
+                  }
+                  final st = snap.data!;
+                  return Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text('Total Size: ${formatBytes(st.totalBytes)}', style: const TextStyle(color: Colors.white70, fontSize: 12)),
+                      const SizedBox(height: 4),
+                      Text('Contains: ${st.files} file(s), ${st.folders} folder(s)', style: const TextStyle(color: Colors.white70, fontSize: 12)),
+                      const SizedBox(height: 6),
+                    ],
+                  );
+                },
+              ),
             ],
             Text('Modified: ${formatDateShort(entry.modified)}', style: const TextStyle(color: Colors.white70, fontSize: 12)),
             const SizedBox(height: 10),
-            const Text('Path (tap to open folder):', style: TextStyle(color: Colors.white54, fontSize: 11)),
+            const Text('Path (tap to open in new tab):', style: TextStyle(color: Colors.white54, fontSize: 11)),
             const SizedBox(height: 4),
             Row(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -326,7 +353,7 @@ class _ExplorerShellState extends State<ExplorerShell> {
                   child: InkWell(
                     onTap: () {
                       Navigator.pop(ctx);
-                      widget.state.navigateTo(targetDir);
+                      widget.state.addTab(targetDir);
                     },
                     child: Text(
                       entry.path,
@@ -446,20 +473,7 @@ class _ExplorerShellState extends State<ExplorerShell> {
         break;
       case FileCategory.archive:
         if (entry.extension == 'zip') {
-          try {
-            final files = s.peekZip(entry.path);
-            showDialog(
-              context: context,
-              builder: (_) => ZipPeekDialog(
-                zipPath: entry.path,
-                files: files,
-                accentColor: s.accentColor,
-                onExtract: () async => _toast(await s.extractZip(entry.path)),
-              ),
-            );
-          } catch (e) {
-            _toast('Cannot read ZIP: $e');
-          }
+          _runExtractOrPeekZip(entry.path);
         } else {
           NativeBridge.openWith(entry.path);
         }
@@ -504,33 +518,57 @@ class _ExplorerShellState extends State<ExplorerShell> {
     );
     if (choice == null || !mounted) return;
     final ctrl = TextEditingController();
+    bool openInEditor = choice == 'file';
     final name = await showDialog<String>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        backgroundColor: const Color(0xFF101018),
-        title: Text(choice == 'folder' ? 'New Folder' : 'New File', style: const TextStyle(color: Colors.white, fontSize: 15)),
-        content: TextField(
-          controller: ctrl,
-          autofocus: true,
-          style: const TextStyle(color: Colors.white),
-          decoration: InputDecoration(
-            hintText: choice == 'folder' ? 'Folder name' : 'e.g. notes.txt, script.js',
-            hintStyle: const TextStyle(color: Colors.white38),
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDlg) => AlertDialog(
+          backgroundColor: const Color(0xFF101018),
+          title: Text(choice == 'folder' ? 'New Folder' : 'New File', style: const TextStyle(color: Colors.white, fontSize: 15)),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TextField(
+                controller: ctrl,
+                autofocus: true,
+                style: const TextStyle(color: Colors.white),
+                decoration: InputDecoration(
+                  hintText: choice == 'folder' ? 'Folder name' : 'e.g. notes.txt, script.js',
+                  hintStyle: const TextStyle(color: Colors.white38),
+                ),
+              ),
+              if (choice == 'file')
+                CheckboxListTile(
+                  dense: true,
+                  contentPadding: EdgeInsets.zero,
+                  activeColor: s.accentColor,
+                  value: openInEditor,
+                  title: const Text('Open in Void Editor', style: TextStyle(color: Colors.white70, fontSize: 12)),
+                  onChanged: (v) => setDlg(() => openInEditor = v ?? false),
+                ),
+            ],
           ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('CANCEL')),
+            ElevatedButton(
+              style: ElevatedButton.styleFrom(backgroundColor: s.accentColor, foregroundColor: Colors.white),
+              onPressed: () => Navigator.pop(ctx, ctrl.text),
+              child: const Text('CREATE', style: TextStyle(fontWeight: FontWeight.bold)),
+            ),
+          ],
         ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('CANCEL')),
-          ElevatedButton(
-            style: ElevatedButton.styleFrom(backgroundColor: s.accentColor, foregroundColor: Colors.white),
-            onPressed: () => Navigator.pop(ctx, ctrl.text),
-            child: const Text('CREATE', style: TextStyle(fontWeight: FontWeight.bold)),
-          ),
-        ],
       ),
     );
     if (name == null || name.trim().isEmpty) return;
+    final dirPath = s.activeTab.path!;
     final msg = choice == 'folder' ? await s.createFolder(name) : await s.createFile(name);
     _toast(msg);
+    if (choice == 'file' && openInEditor && mounted) {
+      final createdPath = p.join(dirPath, name.trim());
+      if (File(createdPath).existsSync()) {
+        Navigator.push(context, MaterialPageRoute(builder: (_) => TextEditorScreen(filePath: createdPath, accentColor: s.accentColor, state: s)));
+      }
+    }
   }
 
   Future<void> _runRenameFlow(List<FileEntry> targets) async {
@@ -574,24 +612,84 @@ class _ExplorerShellState extends State<ExplorerShell> {
     final ctrl = TextEditingController(
       text: paths.length == 1 ? '${p.basenameWithoutExtension(paths.first)}.zip' : 'archive.zip',
     );
-    final name = await showDialog<String>(
+    final pwdCtrl = TextEditingController();
+    final res = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
         backgroundColor: const Color(0xFF101018),
         title: const Text('Compress to ZIP', style: TextStyle(color: Colors.white, fontSize: 15)),
-        content: TextField(controller: ctrl, autofocus: true, style: const TextStyle(color: Colors.white)),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            TextField(controller: ctrl, autofocus: true, style: const TextStyle(color: Colors.white), decoration: const InputDecoration(labelText: 'Archive Name')),
+            const SizedBox(height: 8),
+            TextField(
+              controller: pwdCtrl,
+              obscureText: true,
+              style: const TextStyle(color: Colors.white),
+              decoration: const InputDecoration(hintText: 'Password (optional — leave blank for none)', hintStyle: TextStyle(color: Colors.white38, fontSize: 12)),
+            ),
+          ],
+        ),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('CANCEL')),
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('CANCEL')),
           ElevatedButton(
             style: ElevatedButton.styleFrom(backgroundColor: s.accentColor, foregroundColor: Colors.white),
-            onPressed: () => Navigator.pop(ctx, ctrl.text),
+            onPressed: () => Navigator.pop(ctx, true),
             child: const Text('ZIP', style: TextStyle(fontWeight: FontWeight.bold)),
           ),
         ],
       ),
     );
-    if (name != null && name.trim().isNotEmpty) {
-      _toast(await s.compressToZip(paths, name.trim()));
+    if (res == true && ctrl.text.trim().isNotEmpty) {
+      _toast(await s.compressToZip(paths, ctrl.text.trim(), password: pwdCtrl.text.trim()));
+    }
+  }
+
+  Future<void> _runExtractOrPeekZip(String zipPath) async {
+    final s = widget.state;
+    final encrypted = s.isZipEncrypted(zipPath);
+    String? password;
+    if (encrypted) {
+      final pwdCtrl = TextEditingController();
+      password = await showDialog<String>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          backgroundColor: const Color(0xFF101018),
+          title: const Text('Password Protected ZIP', style: TextStyle(color: Colors.white, fontSize: 15)),
+          content: TextField(
+            controller: pwdCtrl,
+            autofocus: true,
+            obscureText: true,
+            style: const TextStyle(color: Colors.white),
+            decoration: const InputDecoration(hintText: 'Enter ZIP password', hintStyle: TextStyle(color: Colors.white38)),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('CANCEL')),
+            ElevatedButton(
+              style: ElevatedButton.styleFrom(backgroundColor: s.accentColor, foregroundColor: Colors.white),
+              onPressed: () => Navigator.pop(ctx, pwdCtrl.text),
+              child: const Text('UNLOCK', style: TextStyle(fontWeight: FontWeight.bold)),
+            ),
+          ],
+        ),
+      );
+      if (password == null) return;
+    }
+    try {
+      final files = s.peekZip(zipPath, password: password);
+      if (!mounted) return;
+      showDialog(
+        context: context,
+        builder: (_) => ZipPeekDialog(
+          zipPath: zipPath,
+          files: files,
+          accentColor: s.accentColor,
+          onExtract: () async => _toast(await s.extractZip(zipPath, password: password, intoSubfolder: true)),
+        ),
+      );
+    } catch (_) {
+      _toast('Wrong password or unreadable ZIP.');
     }
   }
 
@@ -671,7 +769,11 @@ class _ExplorerShellState extends State<ExplorerShell> {
                   Navigator.pop(ctx);
                   _showShareChooser([entry.path]);
                 }),
-              if (entry.isDirectory)
+              if (entry.isDirectory) ...[
+                _sheetTile(Icons.open_in_new_rounded, 'Open in New Tab', () {
+                  Navigator.pop(ctx);
+                  s.addTab(entry.path);
+                }),
                 _sheetTile(
                   s.bookmarks.contains(entry.path) ? Icons.star_rounded : Icons.star_border_rounded,
                   s.bookmarks.contains(entry.path) ? 'Remove Bookmark' : 'Pin to Bookmarks',
@@ -680,6 +782,7 @@ class _ExplorerShellState extends State<ExplorerShell> {
                     s.toggleBookmark(entry.path);
                   },
                 ),
+              ],
               _sheetTile(Icons.info_outline_rounded, 'Details', () {
                 Navigator.pop(ctx);
                 _showEntryDetailsDialog(entry);
@@ -703,31 +806,23 @@ class _ExplorerShellState extends State<ExplorerShell> {
       );
 
   void _openCategory(String title, FileCategory cat) {
-    Navigator.push(
-      context,
-      MaterialPageRoute(
-        builder: (_) => FileCollectionScreen(
-          state: widget.state,
-          title: title,
-          loader: () => widget.state.scanCategory(cat),
-          onOpenEntry: (entry, all) => _openEntry(entry, siblingList: all),
-        ),
-      ),
-    );
+    widget.state.openCategoryTab(title, cat);
   }
 
-  void _openSearch(String query) {
+  void _openSearch(String query, {String? rootPath}) {
+    final label = rootPath != null ? 'IN ${p.basename(rootPath).toUpperCase()}: $query' : 'SEARCH: $query';
     Navigator.push(
       context,
       MaterialPageRoute(
         builder: (_) => FileCollectionScreen(
           state: widget.state,
-          title: 'SEARCH: $query',
-          loader: () => widget.state.searchFiles(query),
+          title: label,
+          showTypeFilters: true,
+          loader: () => widget.state.searchFiles(query, rootPath: rootPath ?? widget.state.primaryRoot),
           onOpenEntry: (entry, all) {
             if (entry.isDirectory) {
               Navigator.pop(context);
-              widget.state.navigateTo(entry.path);
+              widget.state.addTab(entry.path);
             } else {
               _openEntry(entry, siblingList: all);
             }
@@ -735,6 +830,125 @@ class _ExplorerShellState extends State<ExplorerShell> {
         ),
       ),
     );
+  }
+
+  Future<void> _onClipboardFabTap(VoidState s, Color accent) async {
+    final count = s.clipboardPaths.length;
+    final opLabel = s.clipboardIsCut ? 'Move' : 'Copy';
+    final dest = s.activeTab.path;
+
+    // On Home screen, act as an informative indicator with Preview & Clear
+    if (dest == null) {
+      await showDialog(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          backgroundColor: const Color(0xFF101018),
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16), side: BorderSide(color: accent.withOpacity(0.6))),
+          title: Text('CLIPBOARD ($opLabel • $count)', style: const TextStyle(color: Colors.white, fontSize: 15, fontWeight: FontWeight.w900)),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text('Open any folder in File Manager and tap this button to paste:', style: TextStyle(color: Colors.white70, fontSize: 12)),
+              const SizedBox(height: 8),
+              ...s.clipboardPaths.take(6).map((f) => Text('• ${p.basename(f)}', style: const TextStyle(color: Colors.white60, fontSize: 11), overflow: TextOverflow.ellipsis)),
+              if (count > 6) Text('...and ${count - 6} more', style: const TextStyle(color: Colors.white38, fontSize: 11)),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () {
+                s.clearClipboard();
+                Navigator.pop(ctx);
+                _toast('Clipboard cleared.');
+              },
+              child: const Text('CLEAR CLIPBOARD', style: TextStyle(color: Colors.redAccent)),
+            ),
+            ElevatedButton(
+              style: ElevatedButton.styleFrom(backgroundColor: accent, foregroundColor: Colors.white),
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('OK'),
+            ),
+          ],
+        ),
+      );
+      return;
+    }
+
+    // Inside a folder: ask confirmation (and conflict resolution if any filename already exists!)
+    final conflicts = s.getClipboardConflicts();
+    String conflictMode = 'rename';
+
+    final action = await showDialog<String>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDlg) => AlertDialog(
+          backgroundColor: const Color(0xFF101018),
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16), side: BorderSide(color: accent.withOpacity(0.6))),
+          title: Text('CONFIRM ${opLabel.toUpperCase()}', style: const TextStyle(color: Colors.white, fontSize: 15, fontWeight: FontWeight.w900)),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text('$opLabel $count item(s) into "${p.basename(dest) == "0" ? "Internal" : p.basename(dest)}"?', style: const TextStyle(color: Colors.white70, fontSize: 13)),
+              if (conflicts.isNotEmpty) ...[
+                const SizedBox(height: 12),
+                Text('${conflicts.length} item(s) already exist here:', style: const TextStyle(color: Colors.amberAccent, fontSize: 12, fontWeight: FontWeight.bold)),
+                const SizedBox(height: 6),
+                RadioListTile<String>(
+                  dense: true,
+                  contentPadding: EdgeInsets.zero,
+                  activeColor: accent,
+                  value: 'overwrite',
+                  groupValue: conflictMode,
+                  title: const Text('Overwrite existing', style: TextStyle(color: Colors.white, fontSize: 12)),
+                  onChanged: (v) => setDlg(() => conflictMode = v!),
+                ),
+                RadioListTile<String>(
+                  dense: true,
+                  contentPadding: EdgeInsets.zero,
+                  activeColor: accent,
+                  value: 'rename',
+                  groupValue: conflictMode,
+                  title: const Text('Keep both (auto-rename)', style: TextStyle(color: Colors.white, fontSize: 12)),
+                  onChanged: (v) => setDlg(() => conflictMode = v!),
+                ),
+                RadioListTile<String>(
+                  dense: true,
+                  contentPadding: EdgeInsets.zero,
+                  activeColor: accent,
+                  value: 'skip',
+                  groupValue: conflictMode,
+                  title: const Text('Skip conflicting', style: TextStyle(color: Colors.white, fontSize: 12)),
+                  onChanged: (v) => setDlg(() => conflictMode = v!),
+                ),
+              ],
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () {
+                s.clearClipboard();
+                Navigator.pop(ctx, 'clear');
+              },
+              child: const Text('CLEAR', style: TextStyle(color: Colors.redAccent)),
+            ),
+            TextButton(onPressed: () => Navigator.pop(ctx, 'cancel'), child: const Text('CANCEL', style: TextStyle(color: Colors.white54))),
+            ElevatedButton(
+              style: ElevatedButton.styleFrom(backgroundColor: accent, foregroundColor: Colors.white),
+              onPressed: () => Navigator.pop(ctx, 'paste'),
+              child: Text(opLabel.toUpperCase(), style: const TextStyle(fontWeight: FontWeight.bold)),
+            ),
+          ],
+        ),
+      ),
+    );
+
+    if (action == 'paste') {
+      _toast(await s.pasteClipboard(conflictMode: conflictMode));
+    } else if (action == 'clear') {
+      _toast('Clipboard cleared.');
+    }
   }
 
   // ==================== BUILD ====================
@@ -770,6 +984,7 @@ class _ExplorerShellState extends State<ExplorerShell> {
           onOpenDownloader: _openDownloader,
           onOpenDuplicateFinder: _openDuplicateFinder,
           onOpenStorageAnalyzer: () => s.openFeatureTab(VoidTabKind.storageAnalyzer),
+          onOpenSafeCleaner: () => s.openFeatureTab(VoidTabKind.safeCleaner),
           onOpenApkManager: () => s.openFeatureTab(VoidTabKind.apkManager),
           onOpenRecycleBin: () => s.openFeatureTab(VoidTabKind.recycleBin),
           onOpenThemeCustomizer: () => s.openFeatureTab(VoidTabKind.themeCustomizer),
@@ -788,7 +1003,13 @@ class _ExplorerShellState extends State<ExplorerShell> {
 
                     // 2. IF FOLDER TAB: PATH/SELECTION BAR + WORKSPACE; ELSE: EMBEDDED FEATURE/TOOL TAB
                     if (s.activeTab.isFolder) ...[
-                      if (isSelecting) _buildSelectionHeaderBar(s, accent) else _buildPathAndMenuBar(s, accent),
+                      AnimatedSwitcher(
+                        duration: const Duration(milliseconds: 180),
+                        switchInCurve: Curves.easeOutCubic,
+                        child: isSelecting
+                            ? KeyedSubtree(key: const ValueKey('sel_hdr'), child: _buildSelectionHeaderBar(s, accent))
+                            : KeyedSubtree(key: const ValueKey('path_hdr'), child: _buildPathAndMenuBar(s, accent)),
+                      ),
                       Expanded(
                         child: GestureDetector(
                           behavior: HitTestBehavior.translucent,
@@ -802,23 +1023,62 @@ class _ExplorerShellState extends State<ExplorerShell> {
                               }
                             }
                           },
-                          child: !s.hasStoragePermission
-                              ? _buildPermissionGate(s, accent)
-                              : (s.activeTab.path == null
-                                  ? _buildHomeDashboard(s, accent)
-                                  : _buildFolderWorkspace(s, accent)),
+                          child: AnimatedSwitcher(
+                            duration: const Duration(milliseconds: 200),
+                            switchInCurve: Curves.easeOutCubic,
+                            switchOutCurve: Curves.easeInCubic,
+                            transitionBuilder: (child, anim) => FadeTransition(
+                              opacity: anim,
+                              child: SlideTransition(
+                                position: Tween<Offset>(begin: const Offset(0.03, 0), end: Offset.zero).animate(anim),
+                                child: child,
+                              ),
+                            ),
+                            child: !s.initialized
+                                ? const SizedBox.shrink(key: ValueKey('boot_wait'))
+                                : (!s.hasStoragePermission
+                                    ? KeyedSubtree(key: const ValueKey('perm_gate'), child: _buildPermissionGate(s, accent))
+                                    : (s.activeTab.path == null
+                                        ? KeyedSubtree(key: const ValueKey('home_dash'), child: _buildHomeDashboard(s, accent))
+                                        : KeyedSubtree(
+                                            key: ValueKey('dir_${s.activeTab.id}_${s.activeTab.path}_${s.viewMode.name}'),
+                                            child: _buildFolderWorkspace(s, accent),
+                                          ))),
+                          ),
                         ),
                       ),
-                      if (isSelecting)
-                        _buildSelectionBar(s, accent)
-                      else if (s.clipboardPaths.isNotEmpty && s.activeTab.path != null)
-                        _buildPasteBar(s, accent),
+                      AnimatedSize(
+                        duration: const Duration(milliseconds: 180),
+                        curve: Curves.easeOutCubic,
+                        child: isSelecting ? _buildSelectionBar(s, accent) : const SizedBox.shrink(),
+                      ),
                     ] else
                       Expanded(
-                        child: VoidTabEmbedScope(
-                          child: KeyedSubtree(
-                            key: ValueKey('${s.activeTab.id}_${s.activeTab.kind.name}'),
-                            child: _buildEmbeddedFeatureTab(s),
+                        child: GestureDetector(
+                          behavior: HitTestBehavior.translucent,
+                          onHorizontalDragEnd: (details) {
+                            final v = details.primaryVelocity ?? 0;
+                            if (v < -380 && s.activeTab.kind != VoidTabKind.vision) {
+                              s.closeTab(s.activeTabIndex);
+                            }
+                          },
+                          child: VoidTabEmbedScope(
+                            child: AnimatedSwitcher(
+                              duration: const Duration(milliseconds: 210),
+                              switchInCurve: Curves.easeOutCubic,
+                              switchOutCurve: Curves.easeInCubic,
+                              transitionBuilder: (child, anim) => FadeTransition(
+                                opacity: anim,
+                                child: SlideTransition(
+                                  position: Tween<Offset>(begin: const Offset(0.035, 0), end: Offset.zero).animate(anim),
+                                  child: child,
+                                ),
+                              ),
+                              child: KeyedSubtree(
+                                key: ValueKey('${s.activeTab.id}_${s.activeTab.kind.name}_${s.activeTab.category?.name ?? ""}'),
+                                child: _buildEmbeddedFeatureTab(s),
+                              ),
+                            ),
                           ),
                         ),
                       ),
@@ -835,13 +1095,39 @@ class _ExplorerShellState extends State<ExplorerShell> {
             ],
           ),
         ),
-        floatingActionButton: (s.activeTab.isFolder && !isSelecting && s.hasStoragePermission && s.activeTab.path != null)
-            ? FloatingActionButton(
-                backgroundColor: accent,
-                foregroundColor: Colors.white,
-                mini: true,
-                onPressed: _showCreateMenu,
-                child: const Icon(Icons.add_rounded, size: 24),
+        floatingActionButton: (s.activeTab.isFolder && !isSelecting && s.hasStoragePermission)
+            ? Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.end,
+                children: [
+                  if (s.clipboardPaths.isNotEmpty) ...[
+                    FloatingActionButton.extended(
+                      heroTag: 'clipboard_fab',
+                      backgroundColor: const Color(0xFF14141F),
+                      foregroundColor: accent,
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(14),
+                        side: BorderSide(color: accent, width: 1.5),
+                      ),
+                      onPressed: () => _onClipboardFabTap(s, accent),
+                      icon: Icon(s.clipboardIsCut ? Icons.content_cut_rounded : Icons.content_paste_rounded, size: 19),
+                      label: Text(
+                        '${s.clipboardIsCut ? "MOVE" : "COPY"} (${s.clipboardPaths.length})',
+                        style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 11),
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                  ],
+                  if (s.activeTab.path != null)
+                    FloatingActionButton(
+                      heroTag: 'create_fab',
+                      backgroundColor: accent,
+                      foregroundColor: Colors.white,
+                      mini: true,
+                      onPressed: _showCreateMenu,
+                      child: const Icon(Icons.add_rounded, size: 24),
+                    ),
+                ],
               )
             : null,
       ),
@@ -850,6 +1136,14 @@ class _ExplorerShellState extends State<ExplorerShell> {
 
   Widget _buildEmbeddedFeatureTab(VoidState s) {
     switch (s.activeTab.kind) {
+      case VoidTabKind.category:
+        final cat = s.activeTab.category ?? FileCategory.image;
+        return FileCollectionScreen(
+          state: s,
+          title: (s.activeTab.customTitle ?? 'CATEGORY').toUpperCase(),
+          loader: () => s.scanCategory(cat),
+          onOpenEntry: (entry, all) => _openEntry(entry, siblingList: all),
+        );
       case VoidTabKind.vision:
         return VoidVisionHub(state: s);
       case VoidTabKind.sound:
@@ -868,6 +1162,8 @@ class _ExplorerShellState extends State<ExplorerShell> {
         return DuplicateImageFinderScreen(state: s);
       case VoidTabKind.storageAnalyzer:
         return StorageAnalyzerScreen(state: s, onOpenEntry: (e) => _openEntry(e));
+      case VoidTabKind.safeCleaner:
+        return SafeCleanerScreen(state: s);
       case VoidTabKind.apkManager:
         return ApkManagerScreen(state: s, onSendViaRadar: (p) => _openTransfer(initialTab: 0, files: p));
       case VoidTabKind.recycleBin:
@@ -1040,7 +1336,9 @@ class _ExplorerShellState extends State<ExplorerShell> {
                 return GestureDetector(
                   onTap: () => s.switchTab(idx),
                   onLongPress: () => _showTabHoldMenu(s, idx),
-                  child: Container(
+                  child: AnimatedContainer(
+                    duration: const Duration(milliseconds: 180),
+                    curve: Curves.easeOutCubic,
                     margin: const EdgeInsets.only(right: 4),
                     padding: const EdgeInsets.symmetric(horizontal: 10),
                     decoration: BoxDecoration(
@@ -1066,11 +1364,11 @@ class _ExplorerShellState extends State<ExplorerShell> {
                             fontWeight: active ? FontWeight.w800 : FontWeight.normal,
                           ),
                         ),
-                        if (s.tabs.length > 1 && !tab.pinned) ...[
+                        if (!tab.pinned && (s.tabs.length > 1 || !tab.isFolder || tab.path != null)) ...[
                           const SizedBox(width: 8),
                           GestureDetector(
                             onTap: () => s.closeTab(idx),
-                            child: const Icon(Icons.close, color: Colors.white38, size: 14),
+                            child: const Icon(Icons.close, color: Colors.white54, size: 14),
                           ),
                         ],
                       ],
@@ -1128,6 +1426,49 @@ class _ExplorerShellState extends State<ExplorerShell> {
 
   Widget _buildPathAndMenuBar(VoidState s, Color accent) {
     final path = s.activeTab.path;
+    if (_localSearchActive && path != null) {
+      return Container(
+        height: 44,
+        padding: const EdgeInsets.symmetric(horizontal: 8),
+        decoration: BoxDecoration(
+          color: const Color(0xFF14141F),
+          border: Border(bottom: BorderSide(color: accent.withOpacity(0.5))),
+        ),
+        child: Row(
+          children: [
+            Icon(Icons.search_rounded, color: accent, size: 19),
+            const SizedBox(width: 8),
+            Expanded(
+              child: TextField(
+                controller: _localSearchCtrl,
+                autofocus: true,
+                style: const TextStyle(color: Colors.white, fontSize: 13),
+                textInputAction: TextInputAction.search,
+                decoration: InputDecoration(
+                  hintText: 'Search inside "${p.basename(path) == "0" ? "Internal" : p.basename(path)}"...',
+                  hintStyle: const TextStyle(color: Colors.white38, fontSize: 12),
+                  border: InputBorder.none,
+                  isDense: true,
+                ),
+                onSubmitted: (q) {
+                  if (q.trim().isEmpty) return;
+                  setState(() => _localSearchActive = false);
+                  _openSearch(q.trim(), rootPath: path);
+                  _localSearchCtrl.clear();
+                },
+              ),
+            ),
+            IconButton(
+              icon: const Icon(Icons.close_rounded, color: Colors.white54, size: 19),
+              onPressed: () => setState(() {
+                _localSearchActive = false;
+                _localSearchCtrl.clear();
+              }),
+            ),
+          ],
+        ),
+      );
+    }
     return Container(
       height: 40,
       padding: const EdgeInsets.only(left: 12, right: 4),
@@ -1165,6 +1506,14 @@ class _ExplorerShellState extends State<ExplorerShell> {
               ),
             ),
           ),
+          if (path != null)
+            IconButton(
+              padding: EdgeInsets.zero,
+              constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
+              icon: Icon(Icons.search_rounded, color: accent, size: 19),
+              tooltip: 'Search inside this folder',
+              onPressed: () => setState(() => _localSearchActive = true),
+            ),
           PopupMenuButton<String>(
             icon: const Icon(Icons.more_vert_rounded, color: Colors.white70, size: 20),
             color: const Color(0xFF14141F),
@@ -1400,140 +1749,258 @@ class _ExplorerShellState extends State<ExplorerShell> {
     );
   }
 
-  Widget _buildHomeDashboard(VoidState s, Color accent) {
-    final space = s.primarySpace;
-    return ListView(
-      padding: const EdgeInsets.fromLTRB(16, 14, 16, 24),
-      children: [
-        GestureDetector(
-          onTap: () => s.navigateTo(s.primaryRoot),
-          child: Container(
-            padding: const EdgeInsets.all(16),
-            decoration: BoxDecoration(
-              color: const Color(0xFF11111A).withOpacity(0.85),
-              borderRadius: BorderRadius.circular(14),
-              border: Border.all(color: accent.withOpacity(0.45)),
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
+  Widget _buildQuickTileWidget(String id, VoidState s, Color accent) {
+    switch (id) {
+      case 'images':
+        return _categoryTile(Icons.image_rounded, 'Images', const Color(0xFF00E5FF), () => _openCategory('Images', FileCategory.image));
+      case 'videos':
+        return _categoryTile(Icons.movie_rounded, 'Videos', accent, () => _openCategory('Videos', FileCategory.video));
+      case 'audio':
+        return _categoryTile(Icons.music_note_rounded, 'Audio', const Color(0xFF8338EC), () => _openCategory('Audio', FileCategory.audio));
+      case 'documents':
+        return _categoryTile(Icons.description_rounded, 'Documents', const Color(0xFFFF7B00), () => _openCategory('Documents', FileCategory.document));
+      case 'apks':
+        return _categoryTile(Icons.android_rounded, 'APKs', const Color(0xFF22C55E), () => _openCategory('APKs', FileCategory.apk));
+      case 'downloads':
+        return _categoryTile(Icons.download_rounded, 'Downloads', const Color(0xFF3A86FF), () => s.navigateTo(s.downloadsPath));
+      case 'vision':
+        return _categoryTile(Icons.play_circle_fill_rounded, 'Void Vision', accent, _openVision);
+      case 'sound':
+        return _categoryTile(Icons.album_rounded, 'Void Sound', const Color(0xFF8338EC), _openSound);
+      case 'transfer':
+        return _categoryTile(Icons.swap_horiz_rounded, 'Void Transfer', const Color(0xFF22C55E), () => _openTransfer(initialTab: 0));
+      case 'note':
+        return _categoryTile(Icons.sticky_note_2_rounded, 'Void Note', const Color(0xFFFFD166), _openNote);
+      default:
+        return _categoryTile(Icons.folder_rounded, id, accent, () => s.navigateTo(s.primaryRoot));
+    }
+  }
+
+  Widget _buildStorageCard(String rootPath, bool isInternal, VoidState s, Color accent) {
+    final space = s.storageSpaces[rootPath] ?? (isInternal ? s.primarySpace : const StorageSpaceInfo(totalBytes: 0, freeBytes: 0, usedBytes: 0));
+    final title = isInternal ? 'INTERNAL STORAGE' : 'EXTERNAL (${p.basename(rootPath).toUpperCase()})';
+    return GestureDetector(
+      onTap: () => s.navigateTo(rootPath),
+      child: Container(
+        margin: const EdgeInsets.only(bottom: 10),
+        padding: const EdgeInsets.all(15),
+        decoration: BoxDecoration(
+          color: const Color(0xFF11111A).withOpacity(0.85),
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(color: isInternal ? accent.withOpacity(0.45) : Colors.cyanAccent.withOpacity(0.45)),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
               children: [
-                Row(
-                  children: [
-                    Icon(Icons.phone_android_rounded, color: accent, size: 20),
-                    const SizedBox(width: 8),
-                    const Text('INTERNAL STORAGE', style: TextStyle(color: Colors.white, fontWeight: FontWeight.w800, fontSize: 13, letterSpacing: 1)),
-                    const Spacer(),
-                    Icon(Icons.arrow_forward_ios_rounded, color: accent, size: 13),
-                  ],
-                ),
-                const SizedBox(height: 10),
-                ClipRRect(
-                  borderRadius: BorderRadius.circular(6),
-                  child: LinearProgressIndicator(value: space.usedRatio, minHeight: 7, color: accent, backgroundColor: Colors.white12),
-                ),
-                const SizedBox(height: 8),
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    Text('${formatBytes(space.usedBytes)} / ${formatBytes(space.totalBytes)}', style: const TextStyle(color: Colors.white70, fontSize: 11)),
-                    Text('${formatBytes(space.freeBytes)} free', style: TextStyle(color: accent, fontSize: 11, fontWeight: FontWeight.bold)),
-                  ],
+                Icon(isInternal ? Icons.phone_android_rounded : Icons.usb_rounded, color: isInternal ? accent : Colors.cyanAccent, size: 20),
+                const SizedBox(width: 8),
+                Expanded(child: Text(title, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w800, fontSize: 13, letterSpacing: 1), overflow: TextOverflow.ellipsis)),
+                Icon(Icons.arrow_forward_ios_rounded, color: isInternal ? accent : Colors.cyanAccent, size: 13),
+              ],
+            ),
+            const SizedBox(height: 10),
+            ClipRRect(
+              borderRadius: BorderRadius.circular(6),
+              child: LinearProgressIndicator(value: space.usedRatio, minHeight: 7, color: isInternal ? accent : Colors.cyanAccent, backgroundColor: Colors.white12),
+            ),
+            const SizedBox(height: 8),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                Text('${formatBytes(space.usedBytes)} / ${formatBytes(space.totalBytes)}', style: const TextStyle(color: Colors.white70, fontSize: 11)),
+                Text('${formatBytes(space.freeBytes)} free', style: TextStyle(color: isInternal ? accent : Colors.cyanAccent, fontSize: 11, fontWeight: FontWeight.bold)),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildHomeSection(String key, VoidState s, Color accent) {
+    switch (key) {
+      case 'quick':
+        if (s.homeQuickTiles.isEmpty) return const SizedBox.shrink();
+        return Padding(
+          padding: const EdgeInsets.only(bottom: 14),
+          child: GridView.count(
+            crossAxisCount: 3,
+            shrinkWrap: true,
+            physics: const NeverScrollableScrollPhysics(),
+            crossAxisSpacing: 10,
+            mainAxisSpacing: 10,
+            childAspectRatio: 1.18,
+            children: s.homeQuickTiles.map((id) {
+              final tile = _buildQuickTileWidget(id, s, accent);
+              return DragTarget<String>(
+                onWillAcceptWithDetails: (d) => d.data != id,
+                onAcceptWithDetails: (d) {
+                  final updated = List<String>.from(s.homeQuickTiles);
+                  final fromIdx = updated.indexOf(d.data);
+                  final toIdx = updated.indexOf(id);
+                  if (fromIdx != -1 && toIdx != -1) {
+                    final moved = updated.removeAt(fromIdx);
+                    updated.insert(toIdx, moved);
+                    s.setHomeQuickTiles(updated);
+                    HapticFeedback.lightImpact();
+                  }
+                },
+                builder: (_, candidateData, __) {
+                  final hovering = candidateData.isNotEmpty;
+                  return LongPressDraggable<String>(
+                    data: id,
+                    delay: const Duration(milliseconds: 260),
+                    onDragStarted: () => HapticFeedback.mediumImpact(),
+                    feedback: Material(
+                      color: Colors.transparent,
+                      child: SizedBox(width: 104, height: 88, child: Opacity(opacity: 0.92, child: tile)),
+                    ),
+                    childWhenDragging: Opacity(opacity: 0.25, child: tile),
+                    child: AnimatedScale(
+                      scale: hovering ? 1.06 : 1.0,
+                      duration: const Duration(milliseconds: 140),
+                      curve: Curves.easeOutCubic,
+                      child: tile,
+                    ),
+                  );
+                },
+              );
+            }).toList(),
+          ),
+        );
+      case 'features':
+        return Padding(
+          padding: const EdgeInsets.only(bottom: 8),
+          child: _buildHomeAccordion(
+            title: 'FEATURES',
+            icon: Icons.apps_rounded,
+            expanded: _homeFeaturesExpanded,
+            accent: accent,
+            onToggle: () => setState(() => _homeFeaturesExpanded = !_homeFeaturesExpanded),
+            children: [
+              _categoryTile(Icons.play_circle_fill_rounded, 'Void Vision', accent, _openVision),
+              _categoryTile(Icons.album_rounded, 'Void Sound', const Color(0xFF8338EC), _openSound),
+              _categoryTile(Icons.menu_book_rounded, 'Void Reader', const Color(0xFFFF7B00), _openReader),
+              _categoryTile(Icons.swap_horiz_rounded, 'Void Transfer', const Color(0xFF22C55E), () => _openTransfer(initialTab: 0)),
+              _categoryTile(Icons.code_rounded, 'Void Editor', const Color(0xFF3A86FF), _openEditorHub),
+              _categoryTile(Icons.sticky_note_2_rounded, 'Void Note', const Color(0xFFFFD166), _openNote),
+              _categoryTile(Icons.cloud_download_rounded, 'Downloader', const Color(0xFF06D6A0), _openDownloader),
+            ],
+          ),
+        );
+      case 'tools':
+        return Padding(
+          padding: const EdgeInsets.only(bottom: 12),
+          child: _buildHomeAccordion(
+            title: 'TOOLS',
+            icon: Icons.build_rounded,
+            expanded: _homeToolsExpanded,
+            accent: accent,
+            onToggle: () => setState(() => _homeToolsExpanded = !_homeToolsExpanded),
+            children: [
+              _categoryTile(Icons.compare_rounded, 'Duplicates', const Color(0xFFFFD166), _openDuplicateFinder),
+              _categoryTile(Icons.pie_chart_rounded, 'Analyzer', const Color(0xFF00E5FF), () => s.openFeatureTab(VoidTabKind.storageAnalyzer)),
+              _categoryTile(Icons.cleaning_services_rounded, 'Cleaner', const Color(0xFF06D6A0), () => s.openFeatureTab(VoidTabKind.safeCleaner)),
+              _categoryTile(Icons.android_rounded, 'APK Manager', const Color(0xFF22C55E), () => s.openFeatureTab(VoidTabKind.apkManager)),
+              _categoryTile(Icons.delete_outline_rounded, 'Recycle Bin', Colors.redAccent, () => s.openFeatureTab(VoidTabKind.recycleBin)),
+              _categoryTile(Icons.palette_rounded, 'Theme', const Color(0xFFFF006E), () => s.openFeatureTab(VoidTabKind.themeCustomizer)),
+              _categoryTile(Icons.settings_rounded, 'Settings', Colors.white70, () => s.openFeatureTab(VoidTabKind.settings)),
+            ],
+          ),
+        );
+      case 'recent':
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                const Text('RECENT', style: TextStyle(color: Colors.white54, fontSize: 11, fontWeight: FontWeight.bold, letterSpacing: 1.2)),
+                const Spacer(),
+                GestureDetector(
+                  onTap: () {
+                    s.refreshStorageRoots();
+                    s.refreshRecentItems();
+                  },
+                  child: const Icon(Icons.refresh_rounded, color: Colors.white38, size: 16),
                 ),
               ],
             ),
-          ),
-        ),
-        const SizedBox(height: 16),
-        // Row 1 (3 pure file categories) + Row 2 (2 pure file categories) — zero duplicates with Features!
-        GridView.count(
-          crossAxisCount: 3,
-          shrinkWrap: true,
-          physics: const NeverScrollableScrollPhysics(),
-          crossAxisSpacing: 10,
-          mainAxisSpacing: 10,
-          childAspectRatio: 1.18,
-          children: [
-            _categoryTile(Icons.image_rounded, 'Images', const Color(0xFF00E5FF), () => _openCategory('IMAGES', FileCategory.image)),
-            _categoryTile(Icons.movie_rounded, 'Videos', accent, () => _openCategory('VIDEOS', FileCategory.video)),
-            _categoryTile(Icons.music_note_rounded, 'Audio', const Color(0xFF8338EC), () => _openCategory('AUDIO', FileCategory.audio)),
-            _categoryTile(Icons.description_rounded, 'Documents', const Color(0xFFFF7B00), () => _openCategory('DOCUMENTS', FileCategory.document)),
-            _categoryTile(Icons.android_rounded, 'APKs', const Color(0xFF22C55E), () => _openCategory('APKS', FileCategory.apk)),
+            const SizedBox(height: 8),
+            if (s.recentEntries.isEmpty)
+              const Padding(
+                padding: EdgeInsets.symmetric(vertical: 14),
+                child: Text('No recent files or folders yet.', style: TextStyle(color: Colors.white38, fontSize: 12)),
+              )
+            else
+              ...s.recentEntries.map((entry) {
+                return Card(
+                  color: const Color(0xFF11111A).withOpacity(0.84),
+                  margin: const EdgeInsets.only(bottom: 8),
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12), side: const BorderSide(color: Colors.white10)),
+                  child: ListTile(
+                    dense: true,
+                    leading: _buildEntryIcon(entry, size: 22),
+                    title: Text(entry.name, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w600, fontSize: 13), overflow: TextOverflow.ellipsis),
+                    subtitle: Text(
+                      '${entry.isDirectory ? "Folder" : formatBytes(entry.size)} • ${formatDateShort(entry.modified)}',
+                      style: const TextStyle(color: Colors.white38, fontSize: 10),
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                    trailing: const Icon(Icons.chevron_right_rounded, color: Colors.white38, size: 18),
+                    onTap: () => _openEntry(entry, siblingList: s.recentEntries),
+                    onLongPress: () => _showItemSheet(entry),
+                  ),
+                );
+              }),
           ],
-        ),
-        const SizedBox(height: 14),
-        // Collapsible Features Accordion (Collapsed by default!)
-        _buildHomeAccordion(
-          title: 'FEATURES',
-          icon: Icons.apps_rounded,
-          expanded: _homeFeaturesExpanded,
-          accent: accent,
-          onToggle: () => setState(() => _homeFeaturesExpanded = !_homeFeaturesExpanded),
-          children: [
-            _categoryTile(Icons.play_circle_fill_rounded, 'Void Vision', accent, _openVision),
-            _categoryTile(Icons.album_rounded, 'Void Sound', const Color(0xFF8338EC), _openSound),
-            _categoryTile(Icons.menu_book_rounded, 'Void Reader', const Color(0xFFFF7B00), _openReader),
-            _categoryTile(Icons.swap_horiz_rounded, 'Void Transfer', const Color(0xFF22C55E), () => _openTransfer(initialTab: 0)),
-            _categoryTile(Icons.code_rounded, 'Void Editor', const Color(0xFF3A86FF), _openEditorHub),
-            _categoryTile(Icons.sticky_note_2_rounded, 'Void Note', const Color(0xFFFFD166), _openNote),
-            _categoryTile(Icons.cloud_download_rounded, 'Downloader', const Color(0xFF06D6A0), _openDownloader),
-          ],
-        ),
-        const SizedBox(height: 8),
-        // Collapsible Tools Accordion (Collapsed by default!)
-        _buildHomeAccordion(
-          title: 'TOOLS',
-          icon: Icons.build_rounded,
-          expanded: _homeToolsExpanded,
-          accent: accent,
-          onToggle: () => setState(() => _homeToolsExpanded = !_homeToolsExpanded),
-          children: [
-            _categoryTile(Icons.compare_rounded, 'Duplicates', const Color(0xFFFFD166), _openDuplicateFinder),
-            _categoryTile(Icons.pie_chart_rounded, 'Analyzer', const Color(0xFF00E5FF), () => s.openFeatureTab(VoidTabKind.storageAnalyzer)),
-            _categoryTile(Icons.android_rounded, 'APK Manager', const Color(0xFF22C55E), () => s.openFeatureTab(VoidTabKind.apkManager)),
-            _categoryTile(Icons.delete_outline_rounded, 'Recycle Bin', Colors.redAccent, () => s.openFeatureTab(VoidTabKind.recycleBin)),
-            _categoryTile(Icons.palette_rounded, 'Theme', const Color(0xFFFF006E), () => s.openFeatureTab(VoidTabKind.themeCustomizer)),
-            _categoryTile(Icons.settings_rounded, 'Settings', Colors.white70, () => s.openFeatureTab(VoidTabKind.settings)),
-          ],
-        ),
-        const SizedBox(height: 16),
-        Row(
-          children: [
-            const Text('RECENT', style: TextStyle(color: Colors.white54, fontSize: 11, fontWeight: FontWeight.bold, letterSpacing: 1.2)),
-            const Spacer(),
-            GestureDetector(
-              onTap: s.refreshRecentItems,
-              child: const Icon(Icons.refresh_rounded, color: Colors.white38, size: 16),
-            ),
-          ],
-        ),
-        const SizedBox(height: 8),
-        if (s.recentEntries.isEmpty)
-          const Padding(
-            padding: EdgeInsets.symmetric(vertical: 14),
-            child: Text('No recent files or folders yet.', style: TextStyle(color: Colors.white38, fontSize: 12)),
-          )
-        else
-          ...s.recentEntries.map((entry) {
-            return Card(
-              color: const Color(0xFF11111A).withOpacity(0.84),
-              margin: const EdgeInsets.only(bottom: 8),
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12), side: const BorderSide(color: Colors.white10)),
-              child: ListTile(
-                dense: true,
-                leading: _buildEntryIcon(entry, size: 22),
-                title: Text(entry.name, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w600, fontSize: 13), overflow: TextOverflow.ellipsis),
-                subtitle: Text(
-                  '${entry.isDirectory ? "Folder" : formatBytes(entry.size)} • ${formatDateShort(entry.modified)}',
-                  style: const TextStyle(color: Colors.white38, fontSize: 10),
-                  overflow: TextOverflow.ellipsis,
-                ),
-                trailing: const Icon(Icons.chevron_right_rounded, color: Colors.white38, size: 18),
-                onTap: () => _openEntry(entry, siblingList: s.recentEntries),
-                onLongPress: () => _showItemSheet(entry),
-              ),
-            );
-          }),
-      ],
+        );
+      default:
+        return const SizedBox.shrink();
+    }
+  }
+
+  Widget _buildHomeDashboard(VoidState s, Color accent) {
+    final sections = s.homeSectionOrder;
+    return ReorderableListView.builder(
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 80),
+      buildDefaultDragHandles: false,
+      proxyDecorator: (child, index, animation) => Material(
+        color: Colors.transparent,
+        elevation: 6,
+        child: child,
+      ),
+      header: Column(
+        children: [
+          // Internal Storage + Any Connected SD Cards / USB Flash / OTG Drives
+          for (int i = 0; i < s.storageRoots.length; i++)
+            _buildStorageCard(s.storageRoots[i], i == 0, s, accent),
+          const SizedBox(height: 4),
+        ],
+      ),
+      itemCount: sections.length,
+      onReorder: (oldIndex, newIndex) {
+        final updated = List<String>.from(sections);
+        if (newIndex > oldIndex) newIndex -= 1;
+        final moved = updated.removeAt(oldIndex);
+        updated.insert(newIndex, moved);
+        s.setHomeSectionOrder(updated);
+        HapticFeedback.lightImpact();
+      },
+      itemBuilder: (_, idx) {
+        final secKey = sections[idx];
+        final child = _buildHomeSection(secKey, s, accent);
+        // Quick tiles use their own inner tile drag; Features, Tools & Recent can be long-press dragged directly!
+        if (secKey == 'quick') {
+          return KeyedSubtree(key: ValueKey('home_sec_$secKey'), child: child);
+        }
+        return ReorderableDelayedDragStartListener(
+          key: ValueKey('home_sec_$secKey'),
+          index: idx,
+          child: child,
+        );
+      },
     );
   }
 
@@ -1545,7 +2012,9 @@ class _ExplorerShellState extends State<ExplorerShell> {
     required VoidCallback onToggle,
     required List<Widget> children,
   }) {
-    return Container(
+    return AnimatedContainer(
+      duration: const Duration(milliseconds: 200),
+      curve: Curves.easeOutCubic,
       decoration: BoxDecoration(
         color: const Color(0xFF11111A).withOpacity(0.86),
         borderRadius: BorderRadius.circular(12),
@@ -1567,28 +2036,39 @@ class _ExplorerShellState extends State<ExplorerShell> {
                     style: TextStyle(color: expanded ? accent : Colors.white70, fontSize: 11, fontWeight: FontWeight.w900, letterSpacing: 1.3),
                   ),
                   const Spacer(),
-                  Icon(
-                    expanded ? Icons.keyboard_arrow_down_rounded : Icons.keyboard_arrow_right_rounded,
-                    color: expanded ? accent : Colors.white38,
-                    size: 18,
+                  AnimatedRotation(
+                    turns: expanded ? 0.25 : 0.0,
+                    duration: const Duration(milliseconds: 200),
+                    curve: Curves.easeOutCubic,
+                    child: Icon(
+                      Icons.keyboard_arrow_right_rounded,
+                      color: expanded ? accent : Colors.white38,
+                      size: 18,
+                    ),
                   ),
                 ],
               ),
             ),
           ),
-          if (expanded)
-            Padding(
-              padding: const EdgeInsets.fromLTRB(10, 0, 10, 10),
-              child: GridView.count(
-                crossAxisCount: 3,
-                shrinkWrap: true,
-                physics: const NeverScrollableScrollPhysics(),
-                crossAxisSpacing: 8,
-                mainAxisSpacing: 8,
-                childAspectRatio: 1.18,
-                children: children,
-              ),
-            ),
+          AnimatedSize(
+            duration: const Duration(milliseconds: 220),
+            curve: Curves.easeOutCubic,
+            alignment: Alignment.topCenter,
+            child: expanded
+                ? Padding(
+                    padding: const EdgeInsets.fromLTRB(10, 0, 10, 10),
+                    child: GridView.count(
+                      crossAxisCount: 3,
+                      shrinkWrap: true,
+                      physics: const NeverScrollableScrollPhysics(),
+                      crossAxisSpacing: 8,
+                      mainAxisSpacing: 8,
+                      childAspectRatio: 1.18,
+                      children: children,
+                    ),
+                  )
+                : const SizedBox.shrink(),
+          ),
         ],
       ),
     );
@@ -1902,31 +2382,6 @@ class _ExplorerShellState extends State<ExplorerShell> {
             Text(label, style: TextStyle(color: color ?? Colors.white70, fontSize: 10)),
           ],
         ),
-      ),
-    );
-  }
-
-  Widget _buildPasteBar(VoidState s, Color accent) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-      color: accent.withOpacity(0.22),
-      child: Row(
-        children: [
-          Icon(s.clipboardIsCut ? Icons.content_cut_rounded : Icons.copy_rounded, color: accent, size: 18),
-          const SizedBox(width: 8),
-          Expanded(
-            child: Text(
-              '${s.clipboardPaths.length} item(s) ready to ${s.clipboardIsCut ? "move" : "paste"}',
-              style: const TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.bold),
-            ),
-          ),
-          TextButton(onPressed: s.clearClipboard, child: const Text('CANCEL', style: TextStyle(color: Colors.white70, fontSize: 11))),
-          ElevatedButton(
-            style: ElevatedButton.styleFrom(backgroundColor: accent, foregroundColor: Colors.white),
-            onPressed: () async => _toast(await s.pasteClipboard()),
-            child: const Text('PASTE HERE', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
-          ),
-        ],
       ),
     );
   }

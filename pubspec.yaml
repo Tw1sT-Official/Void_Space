@@ -1,7 +1,7 @@
 name: void_space
 description: "Void Space - Classic File Explorer, Instant Local Transfer, Gesture Media, Reader & Self-Updating Downloader."
 publish_to: 'none'
-version: 0.7.0+8
+version: 0.9.0+12
 
 environment:
   sdk: ^3.13.7

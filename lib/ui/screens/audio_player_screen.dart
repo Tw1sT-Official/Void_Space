@@ -41,6 +41,8 @@ class _AudioPlayerScreenState extends State<AudioPlayerScreen> with SingleTicker
   String _currentPath = '';
   bool _loop = false;
   bool _shuffle = false;
+  Timer? _sleepTimer;
+  int _sleepRemainingSec = 0;
 
   // 32 slim audio-reactive bands + peak caps
   final List<double> _fftBands = List<double>.filled(32, 0.04);
@@ -118,10 +120,72 @@ class _AudioPlayerScreenState extends State<AudioPlayerScreen> with SingleTicker
 
   @override
   void dispose() {
+    _sleepTimer?.cancel();
     _fftSub?.cancel();
     _statusTimer?.cancel();
     _discAnim.dispose();
     super.dispose();
+  }
+
+  void _setSleepTimer(int minutes) {
+    _sleepTimer?.cancel();
+    if (minutes <= 0) {
+      setState(() => _sleepRemainingSec = 0);
+      return;
+    }
+    setState(() => _sleepRemainingSec = minutes * 60);
+    _sleepTimer = Timer.periodic(const Duration(seconds: 1), (t) async {
+      if (!mounted) {
+        t.cancel();
+        return;
+      }
+      if (_sleepRemainingSec <= 1) {
+        t.cancel();
+        setState(() => _sleepRemainingSec = 0);
+        await NativeBridge.audioStop();
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Sleep timer ended — playback stopped.')));
+        }
+      } else {
+        setState(() => _sleepRemainingSec--);
+      }
+    });
+  }
+
+  void _showSleepTimerDialog() {
+    final accent = widget.accentColor;
+    showModalBottomSheet(
+      context: context,
+      backgroundColor: const Color(0xFF101018),
+      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(18))),
+      builder: (ctx) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 14, 16, 6),
+              child: Row(
+                children: [
+                  Icon(Icons.bedtime_rounded, color: accent, size: 19),
+                  const SizedBox(width: 8),
+                  Text('SLEEP TIMER', style: TextStyle(color: accent, fontWeight: FontWeight.w900, fontSize: 13, letterSpacing: 1.2)),
+                ],
+              ),
+            ),
+            const Divider(color: Colors.white12),
+            for (final mins in [0, 15, 30, 60])
+              ListTile(
+                dense: true,
+                title: Text(mins == 0 ? 'Off' : '$mins minutes', style: const TextStyle(color: Colors.white, fontSize: 13)),
+                onTap: () {
+                  Navigator.pop(ctx);
+                  _setSleepTimer(mins);
+                },
+              ),
+          ],
+        ),
+      ),
+    );
   }
 
   void _setVisMode(int mode) {
@@ -349,6 +413,23 @@ class _AudioPlayerScreenState extends State<AudioPlayerScreen> with SingleTicker
                       setState(() => _loop = !_loop);
                       NativeBridge.audioSetModes(loop: _loop, shuffle: _shuffle);
                     },
+                  ),
+                  InkWell(
+                    onTap: _showSleepTimerDialog,
+                    borderRadius: BorderRadius.circular(10),
+                    child: Padding(
+                      padding: const EdgeInsets.all(6),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(Icons.bedtime_rounded, color: _sleepRemainingSec > 0 ? accent : Colors.white54, size: 20),
+                          if (_sleepRemainingSec > 0) ...[
+                            const SizedBox(width: 3),
+                            Text('${(_sleepRemainingSec / 60).ceil()}m', style: TextStyle(color: accent, fontSize: 11, fontWeight: FontWeight.bold)),
+                          ],
+                        ],
+                      ),
+                    ),
                   ),
                 ],
               ),

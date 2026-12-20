@@ -104,6 +104,7 @@ class _VoidSubsystemShellState extends State<VoidSubsystemShell> {
         onOpenNote: () => _jumpTo(VoidNoteScreen(state: s)),
         onOpenDownloader: () => _jumpTo(VoidDownloaderScreen(state: s)),
         onOpenDuplicateFinder: () => _jumpTo(DuplicateImageFinderScreen(state: s)),
+        onOpenSafeCleaner: () => _jumpTo(SafeCleanerScreen(state: s)),
         onOpenStorageAnalyzer: () => _jumpTo(
           StorageAnalyzerScreen(
             state: s,

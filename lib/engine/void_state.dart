@@ -16,9 +16,11 @@ class VoidState extends ChangeNotifier {
   SharedPreferences? _prefs;
 
   // Storage roots & permissions
+  bool initialized = false;
   bool hasStoragePermission = false;
   List<String> storageRoots = ['/storage/emulated/0'];
   StorageSpaceInfo primarySpace = const StorageSpaceInfo(totalBytes: 0, freeBytes: 0, usedBytes: 0);
+  Map<String, StorageSpaceInfo> storageSpaces = {};
   String? _recycleBinDir;
 
   // Multi-Tab Explorer State
@@ -61,6 +63,13 @@ class VoidState extends ChangeNotifier {
   bool showHiddenFiles = false;
   bool useRecycleBin = true;
   bool appLockEnabled = false;
+  int appLockMode = 0; // 0 = Off, 1 = Every Launch, 2 = Once Per Day
+  String appLockType = 'any'; // 'any' | 'biometric' | 'credential'
+  String lastUnlockDate = '';
+
+  // Customizable Home Layout
+  List<String> homeSectionOrder = ['quick', 'features', 'tools', 'recent'];
+  List<String> homeQuickTiles = ['images', 'videos', 'audio', 'documents', 'apks', 'downloads'];
 
   // Universal Resume / Recently Used State across ALL subsystems
   String? lastVideoPath;
@@ -122,12 +131,15 @@ class VoidState extends ChangeNotifier {
     _loadPreferences();
 
     if (Platform.isAndroid) {
-      storageRoots = await NativeBridge.getExternalRoots();
       await checkAndRequestPermission(requestIfDenied: false);
-      primarySpace = await NativeBridge.getStorageInfo(primaryRoot);
+      initialized = true;
+      notifyListeners();
+      refreshStorageRoots();
     } else {
       hasStoragePermission = true;
       storageRoots = [Directory.current.path];
+      initialized = true;
+      notifyListeners();
     }
 
     final appDir = await getApplicationDocumentsDirectory();
@@ -245,6 +257,11 @@ class VoidState extends ChangeNotifier {
     showHiddenFiles = prefs.getBool('showHiddenFiles') ?? false;
     useRecycleBin = prefs.getBool('useRecycleBin') ?? true;
     appLockEnabled = prefs.getBool('appLockEnabled') ?? false;
+    appLockMode = prefs.getInt('appLockMode') ?? (appLockEnabled ? 1 : 0);
+    appLockType = prefs.getString('appLockType') ?? 'any';
+    lastUnlockDate = prefs.getString('lastUnlockDate') ?? '';
+    homeSectionOrder = prefs.getStringList('homeSectionOrder') ?? ['quick', 'features', 'tools', 'recent'];
+    homeQuickTiles = prefs.getStringList('homeQuickTiles') ?? ['images', 'videos', 'audio', 'documents', 'apks', 'downloads'];
     edgeHandleYFraction = prefs.getDouble('edgeHandleYFraction') ?? 0.48;
 
     lastVideoPath = prefs.getString('lastVideoPath');
@@ -366,7 +383,12 @@ class VoidState extends ChangeNotifier {
     await prefs.setBool('foldersFirst', foldersFirst);
     await prefs.setBool('showHiddenFiles', showHiddenFiles);
     await prefs.setBool('useRecycleBin', useRecycleBin);
-    await prefs.setBool('appLockEnabled', appLockEnabled);
+    await prefs.setBool('appLockEnabled', appLockMode > 0);
+    await prefs.setInt('appLockMode', appLockMode);
+    await prefs.setString('appLockType', appLockType);
+    await prefs.setString('lastUnlockDate', lastUnlockDate);
+    await prefs.setStringList('homeSectionOrder', homeSectionOrder);
+    await prefs.setStringList('homeQuickTiles', homeQuickTiles);
     await prefs.setDouble('edgeHandleYFraction', edgeHandleYFraction);
 
     if (lastVideoPath != null) await prefs.setString('lastVideoPath', lastVideoPath!);
@@ -443,7 +465,7 @@ class VoidState extends ChangeNotifier {
   void refreshRecentItems() {
     if (!hasStoragePermission) return;
     final seen = <String>{};
-    final collected = <FileEntry>[];
+    final collected = <(FileEntry entry, DateTime latestTs)>[];
 
     void addIfValid(String path) {
       if (seen.contains(path)) return;
@@ -453,8 +475,11 @@ class VoidState extends ChangeNotifier {
         final entity = type == FileSystemEntityType.directory ? Directory(path) : File(path);
         final name = p.basename(path);
         if (!showHiddenFiles && name.startsWith('.')) return;
+        final stat = entity.statSync();
+        // Compare changed & modified so PC-overwritten files (which keep old modified date) still surface at top!
+        final latest = stat.changed.isAfter(stat.modified) ? stat.changed : stat.modified;
         seen.add(path);
-        collected.add(FileEntry.fromEntity(entity));
+        collected.add((FileEntry.fromEntity(entity), latest));
       } catch (_) {}
     }
 
@@ -468,19 +493,21 @@ class VoidState extends ChangeNotifier {
       p.join(primaryRoot, 'Documents'),
       p.join(primaryRoot, 'DCIM', 'Camera'),
       p.join(primaryRoot, 'Pictures'),
+      primaryRoot,
     ];
     for (final dPath in scanDirs) {
       try {
         final d = Directory(dPath);
         if (!d.existsSync()) continue;
         for (final e in d.listSync(followLinks: false)) {
+          if (dPath == primaryRoot && e is Directory) continue;
           addIfValid(e.path);
         }
       } catch (_) {}
     }
 
-    collected.sort((a, b) => b.modified.compareTo(a.modified));
-    recentEntries = collected.take(15).toList();
+    collected.sort((a, b) => b.$2.compareTo(a.$2));
+    recentEntries = collected.take(15).map((e) => e.$1).toList();
     notifyListeners();
   }
 
@@ -573,10 +600,98 @@ class VoidState extends ChangeNotifier {
     notifyListeners();
   }
 
-  void setAppLockEnabled(bool enabled) {
-    appLockEnabled = enabled;
+  Future<void> refreshStorageRoots() async {
+    if (!Platform.isAndroid) return;
+    storageRoots = await NativeBridge.getExternalRoots();
+    final map = <String, StorageSpaceInfo>{};
+    for (final r in storageRoots) {
+      map[r] = await NativeBridge.getStorageInfo(r);
+    }
+    storageSpaces = map;
+    primarySpace = map[primaryRoot] ?? const StorageSpaceInfo(totalBytes: 0, freeBytes: 0, usedBytes: 0);
+    notifyListeners();
+  }
+
+  void setAppLockMode(int mode) {
+    appLockMode = mode.clamp(0, 2);
+    appLockEnabled = appLockMode > 0;
     _savePrefs();
     notifyListeners();
+  }
+
+  void setAppLockType(String type) {
+    appLockType = type;
+    _savePrefs();
+    notifyListeners();
+  }
+
+  bool get shouldPromptLockNow {
+    if (appLockMode == 0) return false;
+    if (appLockMode == 1) return true;
+    final today = _todayKey();
+    return lastUnlockDate != today;
+  }
+
+  void markUnlockedToday() {
+    lastUnlockDate = _todayKey();
+    _savePrefs();
+  }
+
+  String _todayKey() {
+    final now = DateTime.now();
+    return '${now.year}-${now.month.toString().padLeft(2, '0')}-${now.day.toString().padLeft(2, '0')}';
+  }
+
+  void setHomeSectionOrder(List<String> order) {
+    homeSectionOrder = List<String>.from(order);
+    _savePrefs();
+    notifyListeners();
+  }
+
+  void setHomeQuickTiles(List<String> tiles) {
+    homeQuickTiles = List<String>.from(tiles);
+    _savePrefs();
+    notifyListeners();
+  }
+
+  bool isProtectedPath(String path) {
+    final norm = path.replaceAll('\\', '/').replaceAll(RegExp(r'/+$'), '');
+    for (final r in storageRoots) {
+      final rn = r.replaceAll('\\', '/').replaceAll(RegExp(r'/+$'), '');
+      if (norm == rn) return true;
+      if (norm == '$rn/Android' || norm == '$rn/Android/data' || norm == '$rn/Android/obb') return true;
+    }
+    return false;
+  }
+
+  void openCategoryTab(String title, FileCategory cat) {
+    final existingIdx = tabs.indexWhere((t) => t.kind == VoidTabKind.category && t.category == cat);
+    if (existingIdx >= 0) {
+      activeTabIndex = existingIdx;
+      selectedPaths.clear();
+      notifyListeners();
+      return;
+    }
+    if (activeTab.isHome) {
+      activeTab.kind = VoidTabKind.category;
+      activeTab.category = cat;
+      activeTab.customTitle = title;
+      activeTab.path = null;
+      activeTab.backStack.clear();
+      if (activeTab.pinned) _savePrefs();
+      selectedPaths.clear();
+      notifyListeners();
+      return;
+    }
+    _tabCounter++;
+    tabs.add(ExplorerTab(id: 'tab_$_tabCounter', kind: VoidTabKind.category, category: cat, customTitle: title));
+    activeTabIndex = tabs.length - 1;
+    selectedPaths.clear();
+    notifyListeners();
+  }
+
+  void setAppLockEnabled(bool enabled) {
+    setAppLockMode(enabled ? 1 : 0);
   }
 
   // --- Universal Resume Setters ---
@@ -808,6 +923,7 @@ class VoidState extends ChangeNotifier {
     if (tabs.length <= 1) {
       tabs[0].kind = VoidTabKind.folder;
       tabs[0].path = null;
+      tabs[0].category = null;
       tabs[0].backStack.clear();
       selectedPaths.clear();
       refreshCurrentTab();
@@ -1048,6 +1164,7 @@ class VoidState extends ChangeNotifier {
   }
 
   Future<String> renameSingle(String oldPath, String newName) async {
+    if (isProtectedPath(oldPath)) return 'Protected system/storage folder cannot be renamed.';
     final trimmed = newName.trim();
     if (trimmed.isEmpty) return 'Invalid name.';
     final newPath = p.join(p.dirname(oldPath), trimmed);
@@ -1101,15 +1218,45 @@ class VoidState extends ChangeNotifier {
     return 'Renamed ${completed.length} item(s).';
   }
 
-  Future<String> pasteClipboard() async {
+  List<String> getClipboardConflicts() {
+    final destDir = activeTab.path;
+    if (destDir == null || clipboardPaths.isEmpty) return [];
+    final conflicts = <String>[];
+    for (final src in clipboardPaths) {
+      final name = p.basename(src);
+      final dest = p.join(destDir, name);
+      if (src != dest && (File(dest).existsSync() || Directory(dest).existsSync())) {
+        conflicts.add(name);
+      }
+    }
+    return conflicts;
+  }
+
+  /// conflictMode: 'overwrite' | 'rename' (keep both) | 'skip'
+  Future<String> pasteClipboard({String conflictMode = 'rename'}) async {
     final destDir = activeTab.path;
     if (destDir == null || clipboardPaths.isEmpty) return 'Nothing to paste.';
 
     final pairs = <PathPair>[];
+    int skipped = 0;
     for (final src in clipboardPaths) {
       final name = p.basename(src);
-      final dest = _uniquePath(destDir, name);
-      if (src == dest) continue;
+      var dest = p.join(destDir, name);
+      if (src == dest) {
+        if (clipboardIsCut) continue;
+        dest = _uniquePath(destDir, name);
+      } else if (File(dest).existsSync() || Directory(dest).existsSync()) {
+        if (conflictMode == 'skip') {
+          skipped++;
+          continue;
+        } else if (conflictMode == 'overwrite') {
+          try {
+            await _deleteEntity(dest);
+          } catch (_) {}
+        } else {
+          dest = _uniquePath(destDir, name);
+        }
+      }
       try {
         if (clipboardIsCut) {
           await _moveEntity(src, dest);
@@ -1117,6 +1264,7 @@ class VoidState extends ChangeNotifier {
           await _copyEntity(src, dest);
         }
         pairs.add(PathPair(src, dest));
+        recordRecentPath(dest);
       } catch (_) {}
     }
 
@@ -1132,16 +1280,19 @@ class VoidState extends ChangeNotifier {
       clipboardIsCut = false;
     }
     await refreshCurrentTab();
+    if (skipped > 0) return 'Pasted ${pairs.length} item(s), skipped $skipped.';
     return '${pairs.length} item(s) pasted.';
   }
 
   Future<String> deletePaths(List<String> paths, {bool forcePermanent = false}) async {
     if (paths.isEmpty) return 'Nothing selected.';
+    final allowed = paths.where((p) => !isProtectedPath(p)).toList();
+    if (allowed.isEmpty) return 'Protected folder(s) cannot be deleted.';
     final useTrash = useRecycleBin && !forcePermanent && _recycleBinDir != null;
     final pairs = <PathPair>[];
     int count = 0;
 
-    for (final path in paths) {
+    for (final path in allowed) {
       try {
         final isDir = Directory(path).existsSync();
         if (useTrash) {
@@ -1317,15 +1468,16 @@ class VoidState extends ChangeNotifier {
     }
   }
 
-  // --- Built-in ZIP / Unzip (Runs in Background Isolate for smooth UI!) ---
-  Future<String> compressToZip(List<String> paths, String zipName) async {
+  // --- Built-in ZIP / Unzip with Optional Password & Subfolder Default ---
+  Future<String> compressToZip(List<String> paths, String zipName, {String? password}) async {
     final destDir = activeTab.path;
     if (destDir == null || paths.isEmpty) return 'Nothing selected to compress.';
     final cleanName = zipName.toLowerCase().endsWith('.zip') ? zipName : '$zipName.zip';
     final outPath = _uniquePath(destDir, cleanName);
+    final pwd = (password != null && password.isNotEmpty) ? password : null;
 
     await Isolate.run(() async {
-      final encoder = ZipFileEncoder();
+      final encoder = ZipFileEncoder(password: pwd);
       encoder.create(outPath);
       for (final src in paths) {
         if (Directory(src).existsSync()) {
@@ -1336,37 +1488,138 @@ class VoidState extends ChangeNotifier {
       }
       encoder.close();
     });
+    recordRecentPath(outPath);
     selectedPaths.clear();
     await refreshCurrentTab();
-    return 'Created "${p.basename(outPath)}"';
+    return pwd != null ? 'Created encrypted "${p.basename(outPath)}"' : 'Created "${p.basename(outPath)}"';
   }
 
-  Future<String> extractZip(String zipPath, {String? customDestDir}) async {
-    final baseName = p.basenameWithoutExtension(zipPath);
-    final destDir = customDestDir ?? _uniquePath(p.dirname(zipPath), baseName);
-    await Directory(destDir).create(recursive: true);
-
-    await Isolate.run(() async {
+  bool isZipEncrypted(String zipPath) {
+    try {
       final bytes = File(zipPath).readAsBytesSync();
       final archive = ZipDecoder().decodeBytes(bytes);
-      for (final file in archive) {
-        final outPath = p.join(destDir, file.name);
-        if (file.isFile) {
-          final outFile = File(outPath);
-          outFile.parent.createSync(recursive: true);
-          outFile.writeAsBytesSync(file.content as List<int>);
-        } else {
-          Directory(outPath).createSync(recursive: true);
+      for (final f in archive) {
+        if (f.isFile) {
+          // Accessing content triggers decryption check if encrypted
+          final _ = f.content;
         }
       }
-    });
-    await refreshCurrentTab();
-    return 'Extracted to "${p.basename(destDir)}"';
+      return false;
+    } catch (_) {
+      return true;
+    }
   }
 
-  List<ArchiveFile> peekZip(String zipPath) {
+  Future<String> extractZip(String zipPath, {String? customDestDir, String? password, bool intoSubfolder = true}) async {
+    final baseName = p.basenameWithoutExtension(zipPath);
+    final destDir = customDestDir ?? (intoSubfolder ? _uniquePath(p.dirname(zipPath), baseName) : p.dirname(zipPath));
+    await Directory(destDir).create(recursive: true);
+    final pwd = (password != null && password.isNotEmpty) ? password : null;
+
+    try {
+      await Isolate.run(() async {
+        final bytes = File(zipPath).readAsBytesSync();
+        final archive = ZipDecoder().decodeBytes(bytes, password: pwd);
+        for (final file in archive) {
+          final outPath = p.join(destDir, file.name);
+          if (file.isFile) {
+            final outFile = File(outPath);
+            outFile.parent.createSync(recursive: true);
+            outFile.writeAsBytesSync(file.content as List<int>);
+          } else {
+            Directory(outPath).createSync(recursive: true);
+          }
+        }
+      });
+      await refreshCurrentTab();
+      return 'Extracted to "${p.basename(destDir)}"';
+    } catch (e) {
+      return 'Extract failed (wrong password or corrupt ZIP).';
+    }
+  }
+
+  List<ArchiveFile> peekZip(String zipPath, {String? password}) {
     final bytes = File(zipPath).readAsBytesSync();
-    return ZipDecoder().decodeBytes(bytes).files;
+    final pwd = (password != null && password.isNotEmpty) ? password : null;
+    return ZipDecoder().decodeBytes(bytes, password: pwd).files;
+  }
+
+  /// Async folder stats (total bytes, file count, subfolder count) for Details dialog.
+  Future<({int totalBytes, int files, int folders})> computeFolderStats(String dirPath) async {
+    return Isolate.run(() {
+      int totalBytes = 0;
+      int files = 0;
+      int folders = 0;
+      void walk(Directory d, int depth) {
+        if (depth > 12) return;
+        try {
+          for (final e in d.listSync(followLinks: false)) {
+            if (e is Directory) {
+              folders++;
+              walk(e, depth + 1);
+            } else if (e is File) {
+              files++;
+              try {
+                totalBytes += e.lengthSync();
+              } catch (_) {}
+            }
+          }
+        } catch (_) {}
+      }
+      walk(Directory(dirPath), 0);
+      return (totalBytes: totalBytes, files: files, folders: folders);
+    });
+  }
+
+  /// Safe Cleaner: scans empty folders (strictly skipping Android/hidden/system), leftover APKs, and Void Space cache.
+  Future<({List<String> emptyDirs, List<FileEntry> leftoverApks, List<FileEntry> appCache})> scanSafeCleaner() async {
+    final root = primaryRoot;
+    final emptyDirs = <String>[];
+    final apks = <FileEntry>[];
+    final cacheFiles = <FileEntry>[];
+
+    const protectedTop = {'Android', 'DCIM', 'Download', 'Documents', 'Pictures', 'Music', 'Movies', 'Notifications', 'Ringtones', 'Alarms', 'Podcasts'};
+
+    void scan(Directory d, int depth) {
+      if (depth > 5) return;
+      final base = p.basename(d.path);
+      if (base.startsWith('.') || (depth == 1 && base == 'Android')) return;
+      try {
+        final children = d.listSync(followLinks: false);
+        if (children.isEmpty && depth >= 1 && !(depth == 1 && protectedTop.contains(base))) {
+          emptyDirs.add(d.path);
+          return;
+        }
+        for (final e in children) {
+          final name = p.basename(e.path);
+          if (name.startsWith('.')) continue;
+          if (e is Directory) {
+            scan(e, depth + 1);
+          } else if (e is File && name.toLowerCase().endsWith('.apk')) {
+            try {
+              apks.add(FileEntry.fromEntity(e));
+            } catch (_) {}
+          }
+        }
+      } catch (_) {}
+    }
+
+    scan(Directory(root), 0);
+
+    try {
+      final tmp = await getTemporaryDirectory();
+      if (tmp.existsSync()) {
+        for (final e in tmp.listSync(recursive: true, followLinks: false)) {
+          if (e is File) {
+            try {
+              cacheFiles.add(FileEntry.fromEntity(e));
+            } catch (_) {}
+          }
+        }
+      }
+    } catch (_) {}
+
+    return (emptyDirs: emptyDirs, leftoverApks: apks, appCache: cacheFiles);
   }
 
   // --- Fast Recursive Search & Category Scanner ---

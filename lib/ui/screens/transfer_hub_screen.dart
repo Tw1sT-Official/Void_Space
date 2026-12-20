@@ -1008,7 +1008,22 @@ class _TransferHubScreenState extends State<TransferHubScreen> with SingleTicker
         ),
         const SizedBox(height: 14),
         if (t.isTransferring) _buildProgressCard(t, Colors.greenAccent),
-        Text('RECEIVED THIS SESSION (${t.sessionReceived.length})', style: const TextStyle(color: Colors.white54, fontSize: 11, fontWeight: FontWeight.bold, letterSpacing: 1.2)),
+        Row(
+          children: [
+            Expanded(
+              child: Text('RECEIVED THIS SESSION (${t.sessionReceived.length})', style: const TextStyle(color: Colors.white54, fontSize: 11, fontWeight: FontWeight.bold, letterSpacing: 1.2)),
+            ),
+            TextButton.icon(
+              onPressed: () {
+                final recDir = p.join(widget.state.downloadsPath, 'VoidSpace_Received');
+                Directory(recDir).createSync(recursive: true);
+                widget.state.addTab(recDir);
+              },
+              icon: const Icon(Icons.folder_open_rounded, color: Colors.greenAccent, size: 16),
+              label: const Text('OPEN FOLDER', style: TextStyle(color: Colors.greenAccent, fontSize: 11, fontWeight: FontWeight.bold)),
+            ),
+          ],
+        ),
         const SizedBox(height: 8),
         if (t.sessionReceived.isEmpty)
           const Padding(
@@ -1110,6 +1125,7 @@ class _TransferHubScreenState extends State<TransferHubScreen> with SingleTicker
   }
 
   Widget _buildProgressCard(TransferService t, Color color) {
+    final speedLabel = t.activeTransferSpeedBps > 0 ? '${formatBytes(t.activeTransferSpeedBps.round())}/s' : '';
     return Container(
       margin: const EdgeInsets.only(bottom: 12),
       padding: const EdgeInsets.all(12),
@@ -1117,7 +1133,15 @@ class _TransferHubScreenState extends State<TransferHubScreen> with SingleTicker
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(t.activeTransferName ?? 'Transferring...', style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 12), overflow: TextOverflow.ellipsis),
+          Row(
+            children: [
+              Expanded(
+                child: Text(t.activeTransferName ?? 'Transferring...', style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 12), overflow: TextOverflow.ellipsis),
+              ),
+              if (speedLabel.isNotEmpty)
+                Text(speedLabel, style: TextStyle(color: color, fontWeight: FontWeight.w900, fontSize: 11)),
+            ],
+          ),
           const SizedBox(height: 6),
           LinearProgressIndicator(value: t.activeTransferProgress, color: color, backgroundColor: Colors.white12),
         ],

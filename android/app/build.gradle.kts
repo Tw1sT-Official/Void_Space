@@ -15,10 +15,10 @@ android {
 
     signingConfigs {
         create("release") {
-            keyAlias = "androiddebugkey"
-            keyPassword = "android"
-            storeFile = file("${System.getProperty("user.home")}/.android/debug.keystore")
-            storePassword = "android"
+            keyAlias = "tw1st_release"
+            keyPassword = "tw1st2026"
+            storeFile = file("C:/Users/domen/Tw1sT Projects/tw1st_release.jks")
+            storePassword = "tw1st2026"
             enableV1Signing = true
             enableV2Signing = true
         }
@@ -28,8 +28,8 @@ android {
         applicationId = "com.tw1st.void_space"
         minSdk = 24
         targetSdk = 35
-        versionCode = 8
-        versionName = "0.7"
+        versionCode = 12
+        versionName = "0.9"
     }
 
     packaging {

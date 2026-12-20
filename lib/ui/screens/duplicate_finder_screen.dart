@@ -16,6 +16,7 @@ class DuplicateImageFinderScreen extends StatefulWidget {
 
 class _DuplicateImageFinderScreenState extends State<DuplicateImageFinderScreen> {
   bool _scanning = true;
+  bool _allFilesMode = false; // false = Images Only, true = All Files (Videos, APKs, Docs, ZIPs, etc.)
   int _scannedCount = 0;
   List<List<FileEntry>> _groups = [];
   final Set<String> _markedForDelete = {};
@@ -26,6 +27,24 @@ class _DuplicateImageFinderScreenState extends State<DuplicateImageFinderScreen>
     _scanDuplicates();
   }
 
+  Future<List<FileEntry>> _collectCandidates() async {
+    if (!_allFilesMode) {
+      return widget.state.scanCategory(FileCategory.image, maxResults: 1500);
+    }
+    final all = <FileEntry>[];
+    for (final cat in [
+      FileCategory.image,
+      FileCategory.video,
+      FileCategory.audio,
+      FileCategory.document,
+      FileCategory.apk,
+      FileCategory.archive,
+    ]) {
+      all.addAll(await widget.state.scanCategory(cat, maxResults: 600));
+    }
+    return all;
+  }
+
   Future<void> _scanDuplicates() async {
     setState(() {
       _scanning = true;
@@ -34,10 +53,10 @@ class _DuplicateImageFinderScreenState extends State<DuplicateImageFinderScreen>
       _markedForDelete.clear();
     });
 
-    final images = await widget.state.scanCategory(FileCategory.image, maxResults: 1500);
+    final candidates = await _collectCandidates();
     // 1. Pre-group by exact file size (instant filter)
     final bySize = <int, List<FileEntry>>{};
-    for (final img in images) {
+    for (final img in candidates) {
       if (img.size <= 0) continue;
       bySize.putIfAbsent(img.size, () => []).add(img);
     }
@@ -123,23 +142,58 @@ class _DuplicateImageFinderScreenState extends State<DuplicateImageFinderScreen>
           IconButton(icon: const Icon(Icons.refresh_rounded), onPressed: _scanDuplicates),
         ],
       ),
-      body: _scanning
-          ? Center(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  CircularProgressIndicator(color: accent),
-                  const SizedBox(height: 12),
-                  Text('Hashing duplicate candidates ($_scannedCount)...', style: const TextStyle(color: Colors.white70, fontSize: 12)),
-                ],
-              ),
-            )
-          : _groups.isEmpty
-              ? const Center(child: Text('No duplicate images found!', style: TextStyle(color: Colors.white54)))
-              : Column(
-                  children: [
-                    Expanded(
-                      child: ListView.builder(
+      body: Column(
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(12, 8, 12, 4),
+            child: Row(
+              children: [
+                ChoiceChip(
+                  selected: !_allFilesMode,
+                  selectedColor: accent,
+                  backgroundColor: const Color(0xFF151520),
+                  label: Text('Images', style: TextStyle(color: !_allFilesMode ? Colors.white : Colors.white70, fontSize: 12)),
+                  onSelected: (_) {
+                    if (_allFilesMode) {
+                      setState(() => _allFilesMode = false);
+                      _scanDuplicates();
+                    }
+                  },
+                ),
+                const SizedBox(width: 8),
+                ChoiceChip(
+                  selected: _allFilesMode,
+                  selectedColor: accent,
+                  backgroundColor: const Color(0xFF151520),
+                  label: Text('All Files (Videos, APKs, Docs, ZIP)', style: TextStyle(color: _allFilesMode ? Colors.white : Colors.white70, fontSize: 12)),
+                  onSelected: (_) {
+                    if (!_allFilesMode) {
+                      setState(() => _allFilesMode = true);
+                      _scanDuplicates();
+                    }
+                  },
+                ),
+              ],
+            ),
+          ),
+          Expanded(
+            child: _scanning
+                ? Center(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        CircularProgressIndicator(color: accent),
+                        const SizedBox(height: 12),
+                        Text('Hashing duplicate candidates ($_scannedCount)...', style: const TextStyle(color: Colors.white70, fontSize: 12)),
+                      ],
+                    ),
+                  )
+                : _groups.isEmpty
+                    ? Center(child: Text(_allFilesMode ? 'No duplicate files found!' : 'No duplicate images found!', style: const TextStyle(color: Colors.white54)))
+                    : Column(
+                        children: [
+                          Expanded(
+                            child: ListView.builder(
                         padding: const EdgeInsets.all(12),
                         itemCount: _groups.length,
                         itemBuilder: (_, gIdx) {
@@ -261,6 +315,9 @@ class _DuplicateImageFinderScreenState extends State<DuplicateImageFinderScreen>
                       ),
                   ],
                 ),
+          ),
+        ],
+      ),
     );
   }
 }

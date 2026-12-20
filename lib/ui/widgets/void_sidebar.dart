@@ -17,6 +17,7 @@ class VoidSidebar extends StatefulWidget {
   final VoidCallback onOpenDownloader;
   final VoidCallback onOpenDuplicateFinder;
   final VoidCallback onOpenStorageAnalyzer;
+  final VoidCallback? onOpenSafeCleaner;
   final VoidCallback onOpenApkManager;
   final VoidCallback onOpenRecycleBin;
   final VoidCallback onOpenThemeCustomizer;
@@ -37,6 +38,7 @@ class VoidSidebar extends StatefulWidget {
     required this.onOpenDownloader,
     required this.onOpenDuplicateFinder,
     required this.onOpenStorageAnalyzer,
+    this.onOpenSafeCleaner,
     required this.onOpenApkManager,
     required this.onOpenRecycleBin,
     required this.onOpenThemeCustomizer,
@@ -50,14 +52,20 @@ class VoidSidebar extends StatefulWidget {
 
 class _VoidSidebarState extends State<VoidSidebar> {
   final _searchCtrl = TextEditingController();
-  // Always start with ALL accordions closed every time the sidebar opens!
-  final Map<String, bool> _localExpanded = {
-    'storage': false,
-    'bookmarks': false,
-    'features': false,
-    'tools': false,
-    'customization': false,
-  };
+  // All accordions start collapsed EXCEPT Bookmarks (which is hidden when empty, or open by default when populated!)
+  late final Map<String, bool> _localExpanded;
+
+  @override
+  void initState() {
+    super.initState();
+    _localExpanded = {
+      'storage': false,
+      'bookmarks': widget.state.bookmarks.isNotEmpty,
+      'features': false,
+      'tools': false,
+      'customization': false,
+    };
+  }
 
   @override
   void dispose() {
@@ -113,7 +121,7 @@ class _VoidSidebarState extends State<VoidSidebar> {
                       borderRadius: BorderRadius.circular(6),
                       border: Border.all(color: accent.withOpacity(0.5)),
                     ),
-                    child: Text('v0.7', style: TextStyle(color: accent, fontSize: 10, fontWeight: FontWeight.bold)),
+                    child: Text('v0.9', style: TextStyle(color: accent, fontSize: 10, fontWeight: FontWeight.bold)),
                   ),
                 ],
               ),
@@ -178,28 +186,22 @@ class _VoidSidebarState extends State<VoidSidebar> {
                       _item(Icons.download_rounded, 'Downloads', accent, () => _nav(s.downloadsPath)),
                     ],
                   ),
-                  _buildAccordion(
-                    keyId: 'bookmarks',
-                    title: 'BOOKMARKS',
-                    accent: accent,
-                    children: s.bookmarks.isEmpty
-                        ? [
-                            const Padding(
-                              padding: EdgeInsets.symmetric(horizontal: 18, vertical: 8),
-                              child: Text('No bookmarks yet. Pin any folder via ⋮ menu.', style: TextStyle(color: Colors.white38, fontSize: 11)),
-                            ),
-                          ]
-                        : s.bookmarks
-                            .map((bm) => ListTile(
-                                  dense: true,
-                                  visualDensity: const VisualDensity(vertical: -2),
-                                  leading: Icon(Icons.star_rounded, color: accent, size: 18),
-                                  title: Text(p.basename(bm), style: const TextStyle(color: Colors.white, fontSize: 13), overflow: TextOverflow.ellipsis),
-                                  onTap: () => _nav(bm),
-                                  onLongPress: () => s.toggleBookmark(bm),
-                                ))
-                            .toList(),
-                  ),
+                  if (s.bookmarks.isNotEmpty)
+                    _buildAccordion(
+                      keyId: 'bookmarks',
+                      title: 'BOOKMARKS',
+                      accent: accent,
+                      children: s.bookmarks
+                          .map((bm) => ListTile(
+                                dense: true,
+                                visualDensity: const VisualDensity(vertical: -2),
+                                leading: Icon(Icons.star_rounded, color: accent, size: 18),
+                                title: Text(p.basename(bm), style: const TextStyle(color: Colors.white, fontSize: 13), overflow: TextOverflow.ellipsis),
+                                onTap: () => _nav(bm),
+                                onLongPress: () => s.toggleBookmark(bm),
+                              ))
+                          .toList(),
+                    ),
                   _buildAccordion(
                     keyId: 'features',
                     title: 'FEATURES',
@@ -219,8 +221,10 @@ class _VoidSidebarState extends State<VoidSidebar> {
                     title: 'TOOLS',
                     accent: accent,
                     children: [
-                      _item(Icons.compare_rounded, 'Duplicate Image Finder', accent, () => _runAndClose(widget.onOpenDuplicateFinder)),
+                      _item(Icons.compare_rounded, 'Duplicate Finder', accent, () => _runAndClose(widget.onOpenDuplicateFinder)),
                       _item(Icons.pie_chart_rounded, 'Storage Analyzer', accent, () => _runAndClose(widget.onOpenStorageAnalyzer)),
+                      if (widget.onOpenSafeCleaner != null)
+                        _item(Icons.cleaning_services_rounded, 'Safe Cleaner', accent, () => _runAndClose(widget.onOpenSafeCleaner!)),
                       _item(Icons.android_rounded, 'APK Manager', accent, () => _runAndClose(widget.onOpenApkManager)),
                       _item(
                         Icons.delete_outline_rounded,
@@ -294,16 +298,26 @@ class _VoidSidebarState extends State<VoidSidebar> {
                   style: TextStyle(color: expanded ? accent : Colors.white54, fontSize: 11, fontWeight: FontWeight.w900, letterSpacing: 1.4),
                 ),
                 const Spacer(),
-                Icon(
-                  expanded ? Icons.keyboard_arrow_down_rounded : Icons.keyboard_arrow_right_rounded,
-                  color: expanded ? accent : Colors.white38,
-                  size: 18,
+                AnimatedRotation(
+                  turns: expanded ? 0.25 : 0.0,
+                  duration: const Duration(milliseconds: 190),
+                  curve: Curves.easeOutCubic,
+                  child: Icon(
+                    Icons.keyboard_arrow_right_rounded,
+                    color: expanded ? accent : Colors.white38,
+                    size: 18,
+                  ),
                 ),
               ],
             ),
           ),
         ),
-        if (expanded) ...children,
+        AnimatedSize(
+          duration: const Duration(milliseconds: 200),
+          curve: Curves.easeOutCubic,
+          alignment: Alignment.topCenter,
+          child: expanded ? Column(mainAxisSize: MainAxisSize.min, children: children) : const SizedBox.shrink(),
+        ),
         const Divider(color: Colors.white10, height: 1),
       ],
     );

@@ -352,12 +352,184 @@ class _RecycleBinScreenState extends State<RecycleBinScreen> {
   }
 }
 
-// ==================== CATEGORY / SEARCH / MEDIA BROWSER ====================
+// ==================== SAFE CLEANER (EMPTY FOLDERS, LEFTOVER APKS & APP CACHE) ====================
+class SafeCleanerScreen extends StatefulWidget {
+  final VoidState state;
+  const SafeCleanerScreen({super.key, required this.state});
+
+  @override
+  State<SafeCleanerScreen> createState() => _SafeCleanerScreenState();
+}
+
+class _SafeCleanerScreenState extends State<SafeCleanerScreen> {
+  bool _scanning = true;
+  List<String> _emptyDirs = [];
+  List<FileEntry> _apks = [];
+  List<FileEntry> _cache = [];
+  final Set<String> _selected = {};
+
+  @override
+  void initState() {
+    super.initState();
+    _scan();
+  }
+
+  Future<void> _scan() async {
+    setState(() {
+      _scanning = true;
+      _selected.clear();
+    });
+    final res = await widget.state.scanSafeCleaner();
+    if (!mounted) return;
+    setState(() {
+      _emptyDirs = res.emptyDirs;
+      _apks = res.leftoverApks;
+      _cache = res.appCache;
+      // Pre-select safe cache & empty folders by default; leave APKs unchecked so user picks intentionally!
+      _selected.addAll(_cache.map((e) => e.path));
+      _selected.addAll(_emptyDirs);
+      _scanning = false;
+    });
+  }
+
+  Future<void> _cleanSelected() async {
+    if (_selected.isEmpty) return;
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: const Color(0xFF101018),
+        title: const Text('CONFIRM CLEANUP', style: TextStyle(color: Colors.white, fontSize: 15, fontWeight: FontWeight.w900)),
+        content: Text('Delete ${_selected.length} selected item(s)? Protected Android & system folders are never touched.', style: const TextStyle(color: Colors.white70, fontSize: 13)),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('CANCEL', style: TextStyle(color: Colors.white54))),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(backgroundColor: Colors.redAccent, foregroundColor: Colors.white),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('CLEAN', style: TextStyle(fontWeight: FontWeight.bold)),
+          ),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    int cleaned = 0;
+    for (final path in List<String>.from(_selected)) {
+      try {
+        if (Directory(path).existsSync()) {
+          if (Directory(path).listSync().isEmpty) {
+            await Directory(path).delete();
+            cleaned++;
+          }
+        } else if (File(path).existsSync()) {
+          await File(path).delete();
+          cleaned++;
+        }
+      } catch (_) {}
+    }
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Cleaned $cleaned item(s).')));
+      _scan();
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final accent = widget.state.accentColor;
+    int cacheBytes = _cache.fold(0, (s, e) => s + e.size);
+
+    return VoidSubsystemShell(
+      state: widget.state,
+      appBar: AppBar(
+        backgroundColor: const Color(0xFF0E0E15),
+        foregroundColor: Colors.white,
+        title: Text('SAFE CLEANER', style: TextStyle(color: accent, fontSize: 15, fontWeight: FontWeight.w900, letterSpacing: 1.3)),
+        actions: [IconButton(icon: const Icon(Icons.refresh_rounded), onPressed: _scan)],
+      ),
+      body: _scanning
+          ? Center(child: CircularProgressIndicator(color: accent))
+          : Column(
+              children: [
+                Expanded(
+                  child: ListView(
+                    padding: const EdgeInsets.all(14),
+                    children: [
+                      _sectionHeader('APP CACHE (${_cache.length} files • ${formatBytes(cacheBytes)})', accent),
+                      if (_cache.isEmpty)
+                        const Padding(padding: EdgeInsets.all(10), child: Text('Cache is clean.', style: TextStyle(color: Colors.white38, fontSize: 12)))
+                      else
+                        CheckboxListTile(
+                          dense: true,
+                          activeColor: accent,
+                          value: _cache.every((c) => _selected.contains(c.path)),
+                          title: Text('Void Space Temp & Thumbnail Cache (${formatBytes(cacheBytes)})', style: const TextStyle(color: Colors.white, fontSize: 13)),
+                          onChanged: (v) => setState(() {
+                            if (v == true) {
+                              _selected.addAll(_cache.map((e) => e.path));
+                            } else {
+                              _selected.removeAll(_cache.map((e) => e.path));
+                            }
+                          }),
+                        ),
+                      const Divider(color: Colors.white12),
+                      _sectionHeader('SAFE EMPTY FOLDERS (${_emptyDirs.length})', accent),
+                      if (_emptyDirs.isEmpty)
+                        const Padding(padding: EdgeInsets.all(10), child: Text('No empty folders found.', style: TextStyle(color: Colors.white38, fontSize: 12)))
+                      else
+                        ..._emptyDirs.map((d) => CheckboxListTile(
+                              dense: true,
+                              activeColor: accent,
+                              value: _selected.contains(d),
+                              title: Text(p.basename(d), style: const TextStyle(color: Colors.white, fontSize: 13)),
+                              subtitle: Text(d, style: const TextStyle(color: Colors.white38, fontSize: 10), overflow: TextOverflow.ellipsis),
+                              onChanged: (v) => setState(() => v == true ? _selected.add(d) : _selected.remove(d)),
+                            )),
+                      const Divider(color: Colors.white12),
+                      _sectionHeader('LEFTOVER APK INSTALLERS (${_apks.length})', accent),
+                      if (_apks.isEmpty)
+                        const Padding(padding: EdgeInsets.all(10), child: Text('No .apk installers found.', style: TextStyle(color: Colors.white38, fontSize: 12)))
+                      else
+                        ..._apks.map((apk) => CheckboxListTile(
+                              dense: true,
+                              activeColor: accent,
+                              value: _selected.contains(apk.path),
+                              title: Text(apk.name, style: const TextStyle(color: Colors.white, fontSize: 13), overflow: TextOverflow.ellipsis),
+                              subtitle: Text('${formatBytes(apk.size)} • ${p.dirname(apk.path)}', style: const TextStyle(color: Colors.white38, fontSize: 10), overflow: TextOverflow.ellipsis),
+                              onChanged: (v) => setState(() => v == true ? _selected.add(apk.path) : _selected.remove(apk.path)),
+                            )),
+                    ],
+                  ),
+                ),
+                if (_selected.isNotEmpty)
+                  Container(
+                    padding: const EdgeInsets.all(12),
+                    color: const Color(0xFF101018),
+                    child: SizedBox(
+                      width: double.infinity,
+                      child: ElevatedButton.icon(
+                        style: ElevatedButton.styleFrom(backgroundColor: accent, foregroundColor: Colors.white, padding: const EdgeInsets.symmetric(vertical: 13)),
+                        icon: const Icon(Icons.cleaning_services_rounded, size: 18),
+                        label: Text('CLEAN ${_selected.length} SELECTED ITEM(S)', style: const TextStyle(fontWeight: FontWeight.w900)),
+                        onPressed: _cleanSelected,
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+    );
+  }
+
+  Widget _sectionHeader(String title, Color accent) => Padding(
+        padding: const EdgeInsets.symmetric(vertical: 6),
+        child: Text(title, style: TextStyle(color: accent, fontSize: 11, fontWeight: FontWeight.w900, letterSpacing: 1.2)),
+      );
+}
+
+// ==================== CATEGORY / SEARCH / MEDIA BROWSER (TAB-READY + SORT + FILTER + GRID) ====================
 class FileCollectionScreen extends StatefulWidget {
   final VoidState state;
   final String title;
   final Future<List<FileEntry>> Function() loader;
   final void Function(FileEntry entry, List<FileEntry> allEntries) onOpenEntry;
+  final bool showTypeFilters;
 
   const FileCollectionScreen({
     super.key,
@@ -365,6 +537,7 @@ class FileCollectionScreen extends StatefulWidget {
     required this.title,
     required this.loader,
     required this.onOpenEntry,
+    this.showTypeFilters = false,
   });
 
   @override
@@ -374,6 +547,11 @@ class FileCollectionScreen extends StatefulWidget {
 class _FileCollectionScreenState extends State<FileCollectionScreen> {
   bool _loading = true;
   List<FileEntry> _entries = [];
+  String _filterText = '';
+  FileCategory? _typeFilter;
+  SortField _sortField = SortField.date;
+  bool _sortAsc = false;
+  bool _gridMode = false;
 
   @override
   void initState() {
@@ -392,40 +570,197 @@ class _FileCollectionScreenState extends State<FileCollectionScreen> {
     }
   }
 
+  List<FileEntry> _filteredAndSorted() {
+    var list = _entries.where((e) {
+      if (_typeFilter != null && e.category != _typeFilter) return false;
+      if (_filterText.isNotEmpty && !e.name.toLowerCase().contains(_filterText.toLowerCase())) return false;
+      return true;
+    }).toList();
+    list.sort((a, b) {
+      int cmp;
+      switch (_sortField) {
+        case SortField.name:
+          cmp = a.name.toLowerCase().compareTo(b.name.toLowerCase());
+          break;
+        case SortField.size:
+          cmp = a.size.compareTo(b.size);
+          break;
+        case SortField.date:
+          cmp = a.modified.compareTo(b.modified);
+          break;
+        case SortField.type:
+          cmp = a.extension.compareTo(b.extension);
+          break;
+      }
+      return _sortAsc ? cmp : -cmp;
+    });
+    return list;
+  }
+
+  void _openContainingFolderInNewTab(FileEntry e) {
+    final target = e.isDirectory ? e.path : p.dirname(e.path);
+    widget.state.addTab(target);
+    if (!VoidTabEmbedScope.isEmbedded(context) && Navigator.of(context).canPop()) {
+      Navigator.of(context).pop();
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final accent = widget.state.accentColor;
-    return Scaffold(
-      backgroundColor: const Color(0xFF08080D),
+    final visible = _filteredAndSorted();
+
+    return VoidSubsystemShell(
+      state: widget.state,
       appBar: AppBar(
         backgroundColor: const Color(0xFF0E0E15),
         foregroundColor: Colors.white,
-        title: Text('${widget.title} (${_entries.length})', style: TextStyle(color: accent, fontSize: 14, fontWeight: FontWeight.w900, letterSpacing: 1.2)),
+        title: Text('${widget.title} (${visible.length})', style: TextStyle(color: accent, fontSize: 14, fontWeight: FontWeight.w900, letterSpacing: 1.2)),
+        actions: [
+          IconButton(
+            icon: Icon(_gridMode ? Icons.view_list_rounded : Icons.grid_view_rounded, size: 20),
+            onPressed: () => setState(() => _gridMode = !_gridMode),
+          ),
+          PopupMenuButton<SortField>(
+            icon: const Icon(Icons.sort_rounded, size: 20),
+            color: const Color(0xFF14141F),
+            onSelected: (f) => setState(() {
+              if (_sortField == f) {
+                _sortAsc = !_sortAsc;
+              } else {
+                _sortField = f;
+                _sortAsc = f == SortField.name;
+              }
+            }),
+            itemBuilder: (_) => [
+              PopupMenuItem(value: SortField.date, child: Text('Sort by Date', style: TextStyle(color: _sortField == SortField.date ? accent : Colors.white))),
+              PopupMenuItem(value: SortField.name, child: Text('Sort by Name', style: TextStyle(color: _sortField == SortField.name ? accent : Colors.white))),
+              PopupMenuItem(value: SortField.size, child: Text('Sort by Size', style: TextStyle(color: _sortField == SortField.size ? accent : Colors.white))),
+            ],
+          ),
+          IconButton(icon: const Icon(Icons.refresh_rounded, size: 20), onPressed: _load),
+        ],
       ),
-      body: _loading
-          ? Center(child: CircularProgressIndicator(color: accent))
-          : _entries.isEmpty
-              ? const Center(child: Text('No matching files found.', style: TextStyle(color: Colors.white54)))
-              : ListView.separated(
-                  itemCount: _entries.length,
-                  separatorBuilder: (_, __) => const Divider(color: Colors.white10, height: 1),
-                  itemBuilder: (_, idx) {
-                    final e = _entries[idx];
-                    return ListTile(
-                      leading: Icon(
-                        e.isDirectory ? Icons.folder_rounded : Icons.insert_drive_file_rounded,
-                        color: accent,
-                      ),
-                      title: Text(e.name, style: const TextStyle(color: Colors.white, fontSize: 13), overflow: TextOverflow.ellipsis),
-                      subtitle: Text(
-                        '${e.isDirectory ? "Folder" : formatBytes(e.size)} • ${p.dirname(e.path)}',
-                        style: const TextStyle(color: Colors.white38, fontSize: 10),
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                      onTap: () => widget.onOpenEntry(e, _entries),
-                    );
-                  },
-                ),
+      body: Column(
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(12, 8, 12, 4),
+            child: TextField(
+              style: const TextStyle(color: Colors.white, fontSize: 13),
+              onChanged: (v) => setState(() => _filterText = v.trim()),
+              decoration: InputDecoration(
+                hintText: 'Filter ${widget.title.toLowerCase()}...',
+                hintStyle: const TextStyle(color: Colors.white38, fontSize: 12),
+                prefixIcon: Icon(Icons.filter_list_rounded, color: accent, size: 18),
+                filled: true,
+                fillColor: const Color(0xFF14141F),
+                isDense: true,
+                contentPadding: const EdgeInsets.symmetric(vertical: 9),
+                border: OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: BorderSide.none),
+              ),
+            ),
+          ),
+          if (widget.showTypeFilters)
+            SizedBox(
+              height: 40,
+              child: ListView(
+                scrollDirection: Axis.horizontal,
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+                children: [
+                  _typeChip('All', null, accent),
+                  _typeChip('Images', FileCategory.image, accent),
+                  _typeChip('Videos', FileCategory.video, accent),
+                  _typeChip('Audio', FileCategory.audio, accent),
+                  _typeChip('Docs', FileCategory.document, accent),
+                  _typeChip('APKs', FileCategory.apk, accent),
+                  _typeChip('Folders', FileCategory.folder, accent),
+                ],
+              ),
+            ),
+          Expanded(
+            child: _loading
+                ? Center(child: CircularProgressIndicator(color: accent))
+                : visible.isEmpty
+                    ? const Center(child: Text('No matching files found.', style: TextStyle(color: Colors.white54)))
+                    : _gridMode
+                        ? GridView.builder(
+                            padding: const EdgeInsets.all(10),
+                            gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(crossAxisCount: 3, crossAxisSpacing: 8, mainAxisSpacing: 8, childAspectRatio: 0.88),
+                            itemCount: visible.length,
+                            itemBuilder: (_, idx) {
+                              final e = visible[idx];
+                              return GestureDetector(
+                                onTap: () => widget.onOpenEntry(e, visible),
+                                onLongPress: () => _openContainingFolderInNewTab(e),
+                                child: Container(
+                                  decoration: BoxDecoration(color: const Color(0xFF12121B), borderRadius: BorderRadius.circular(10), border: Border.all(color: Colors.white10)),
+                                  child: Column(
+                                    children: [
+                                      Expanded(
+                                        child: Padding(
+                                          padding: const EdgeInsets.all(6),
+                                          child: e.category == FileCategory.image
+                                              ? ClipRRect(
+                                                  borderRadius: BorderRadius.circular(7),
+                                                  child: Image.file(File(e.path), fit: BoxFit.cover, width: double.infinity, cacheWidth: 200, errorBuilder: (_, __, ___) => Icon(Icons.image_rounded, color: accent)),
+                                                )
+                                              : e.category == FileCategory.apk
+                                                  ? ApkIconBox(apkPath: e.path, size: 42)
+                                                  : Icon(e.isDirectory ? Icons.folder_rounded : Icons.insert_drive_file_rounded, color: accent, size: 34),
+                                        ),
+                                      ),
+                                      Padding(
+                                        padding: const EdgeInsets.fromLTRB(6, 0, 6, 6),
+                                        child: Text(e.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Colors.white, fontSize: 11)),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              );
+                            },
+                          )
+                        : ListView.separated(
+                            itemCount: visible.length,
+                            separatorBuilder: (_, __) => const Divider(color: Colors.white10, height: 1),
+                            itemBuilder: (_, idx) {
+                              final e = visible[idx];
+                              return ListTile(
+                                leading: e.category == FileCategory.apk
+                                    ? ApkIconBox(apkPath: e.path, size: 34)
+                                    : Icon(e.isDirectory ? Icons.folder_rounded : Icons.insert_drive_file_rounded, color: accent),
+                                title: Text(e.name, style: const TextStyle(color: Colors.white, fontSize: 13), overflow: TextOverflow.ellipsis),
+                                subtitle: Text(
+                                  '${e.isDirectory ? "Folder" : formatBytes(e.size)} • ${p.dirname(e.path)}',
+                                  style: const TextStyle(color: Colors.white38, fontSize: 10),
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                                trailing: IconButton(
+                                  icon: const Icon(Icons.folder_open_rounded, color: Colors.white38, size: 18),
+                                  tooltip: 'Open Folder in New Tab',
+                                  onPressed: () => _openContainingFolderInNewTab(e),
+                                ),
+                                onTap: () => widget.onOpenEntry(e, visible),
+                                onLongPress: () => _openContainingFolderInNewTab(e),
+                              );
+                            },
+                          ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _typeChip(String label, FileCategory? cat, Color accent) {
+    final sel = _typeFilter == cat;
+    return Padding(
+      padding: const EdgeInsets.only(right: 6),
+      child: ChoiceChip(
+        selected: sel,
+        selectedColor: accent,
+        backgroundColor: const Color(0xFF151520),
+        label: Text(label, style: TextStyle(color: sel ? Colors.white : Colors.white70, fontSize: 11)),
+        onSelected: (_) => setState(() => _typeFilter = cat),
+      ),
     );
   }
 }
@@ -441,6 +776,8 @@ class SettingsScreen extends StatefulWidget {
 
 class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObserver {
   final Map<String, bool> _permStatus = {};
+  bool _hasBiometric = false;
+  bool _hasCredential = false;
 
   @override
   void initState() {
@@ -448,6 +785,16 @@ class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObse
     WidgetsBinding.instance.addObserver(this);
     widget.state.addListener(_onUpdate);
     _refreshPermissions();
+    _refreshLockTypes();
+  }
+
+  Future<void> _refreshLockTypes() async {
+    final types = await NativeBridge.getAvailableLockTypes();
+    if (!mounted) return;
+    setState(() {
+      _hasBiometric = types['biometric'] ?? false;
+      _hasCredential = types['credential'] ?? false;
+    });
   }
 
   @override
@@ -475,7 +822,6 @@ class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObse
       final nearby = await Permission.nearbyWifiDevices.isGranted;
       final cam = await Permission.camera.isGranted;
       final notif = await Permission.notification.isGranted;
-      final install = await Permission.requestInstallPackages.isGranted;
       if (!mounted) return;
       setState(() {
         _permStatus['storage'] = manage || storage;
@@ -484,7 +830,6 @@ class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObse
         _permStatus['nearby'] = nearby;
         _permStatus['camera'] = cam;
         _permStatus['notifications'] = notif;
-        _permStatus['install'] = install;
       });
     } catch (_) {}
   }
@@ -527,29 +872,145 @@ class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObse
       ),
       body: ListView(
         children: [
-          SwitchListTile(
-            activeColor: accent,
+          ListTile(
+            leading: Icon(Icons.lock_rounded, color: s.appLockMode > 0 ? accent : Colors.white54),
             title: const Text('App Lock', style: TextStyle(color: Colors.white, fontSize: 14)),
-            subtitle: const Text('Require your device screen lock to open Void Space.', style: TextStyle(color: Colors.white54, fontSize: 12)),
-            value: s.appLockEnabled,
-            onChanged: (val) async {
-              if (val) {
+            subtitle: Text(
+              s.appLockMode == 0
+                  ? 'Off (Deactivated)'
+                  : (s.appLockMode == 1 ? 'Every Launch (Locks every time you open Void Space)' : 'Once Per Day (Locks only on first open each day)'),
+              style: TextStyle(color: s.appLockMode > 0 ? accent : Colors.white54, fontSize: 12),
+            ),
+            trailing: const Icon(Icons.chevron_right_rounded, color: Colors.white38),
+            onTap: () async {
+              final picked = await showModalBottomSheet<int>(
+                context: context,
+                backgroundColor: const Color(0xFF101018),
+                shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(18))),
+                builder: (ctx) => SafeArea(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(16, 14, 16, 6),
+                        child: Text('APP LOCK MODE', style: TextStyle(color: accent, fontWeight: FontWeight.w900, fontSize: 13, letterSpacing: 1.2)),
+                      ),
+                      const Divider(color: Colors.white12),
+                      ListTile(
+                        dense: true,
+                        title: const Text('Off (Deactivated)', style: TextStyle(color: Colors.white, fontSize: 13)),
+                        trailing: s.appLockMode == 0 ? Icon(Icons.check_rounded, color: accent) : null,
+                        onTap: () => Navigator.pop(ctx, 0),
+                      ),
+                      ListTile(
+                        dense: true,
+                        title: const Text('Every Launch', style: TextStyle(color: Colors.white, fontSize: 13)),
+                        subtitle: const Text('Lock every time you close and reopen Void Space', style: TextStyle(color: Colors.white54, fontSize: 11)),
+                        trailing: s.appLockMode == 1 ? Icon(Icons.check_rounded, color: accent) : null,
+                        onTap: () => Navigator.pop(ctx, 1),
+                      ),
+                      ListTile(
+                        dense: true,
+                        title: const Text('Once Per Day', style: TextStyle(color: Colors.white, fontSize: 13)),
+                        subtitle: const Text('Lock only on the first time you open Void Space each day', style: TextStyle(color: Colors.white54, fontSize: 11)),
+                        trailing: s.appLockMode == 2 ? Icon(Icons.check_rounded, color: accent) : null,
+                        onTap: () => Navigator.pop(ctx, 2),
+                      ),
+                    ],
+                  ),
+                ),
+              );
+              if (picked == null || picked == s.appLockMode) return;
+              if (picked > 0) {
                 final can = await NativeBridge.canAuthenticateDevice();
                 if (!can) {
                   if (mounted) {
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      const SnackBar(content: Text('Set up a screen lock or fingerprint in Android Settings first.')),
-                    );
+                    ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Set up a screen lock or fingerprint in Android Settings first.')));
                   }
                   return;
                 }
                 final ok = await NativeBridge.authenticateDevice(title: 'Enable Void Space Lock');
-                if (ok) s.setAppLockEnabled(true);
+                if (ok) {
+                  s.setAppLockMode(picked);
+                  s.markUnlockedToday();
+                }
               } else {
-                final ok = await NativeBridge.authenticateDevice(title: 'Disable Void Space Lock');
-                if (ok) s.setAppLockEnabled(false);
+                final ok = await NativeBridge.authenticateDevice(title: 'Disable Void Space Lock', lockType: s.appLockType);
+                if (ok) s.setAppLockMode(0);
               }
             },
+          ),
+          if (s.appLockMode > 0)
+            ListTile(
+              leading: Icon(Icons.fingerprint_rounded, color: accent),
+              title: const Text('Lock Method (Detected on Device)', style: TextStyle(color: Colors.white, fontSize: 14)),
+              subtitle: Text(
+                s.appLockType == 'biometric'
+                    ? 'Biometric Only (Fingerprint / Face)'
+                    : (s.appLockType == 'credential' ? 'Device PIN / Pattern / Password Only' : 'Any Available (Biometric + PIN/Pattern/Password)'),
+                style: TextStyle(color: accent, fontSize: 12),
+              ),
+              trailing: const Icon(Icons.chevron_right_rounded, color: Colors.white38),
+              onTap: () async {
+                await _refreshLockTypes();
+                if (!mounted) return;
+                final picked = await showModalBottomSheet<String>(
+                  context: context,
+                  backgroundColor: const Color(0xFF101018),
+                  shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(18))),
+                  builder: (ctx) => SafeArea(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(16, 14, 16, 6),
+                          child: Text('CHOOSE LOCK METHOD', style: TextStyle(color: accent, fontWeight: FontWeight.w900, fontSize: 13, letterSpacing: 1.2)),
+                        ),
+                        const Divider(color: Colors.white12),
+                        if (_hasBiometric && _hasCredential)
+                          ListTile(
+                            dense: true,
+                            leading: Icon(Icons.security_rounded, color: accent),
+                            title: const Text('Biometric + PIN / Pattern / Password', style: TextStyle(color: Colors.white, fontSize: 13)),
+                            trailing: s.appLockType == 'any' ? Icon(Icons.check_rounded, color: accent) : null,
+                            onTap: () => Navigator.pop(ctx, 'any'),
+                          ),
+                        if (_hasBiometric)
+                          ListTile(
+                            dense: true,
+                            leading: Icon(Icons.fingerprint_rounded, color: accent),
+                            title: const Text('Biometric Only (Fingerprint / Face)', style: TextStyle(color: Colors.white, fontSize: 13)),
+                            trailing: s.appLockType == 'biometric' ? Icon(Icons.check_rounded, color: accent) : null,
+                            onTap: () => Navigator.pop(ctx, 'biometric'),
+                          ),
+                        if (_hasCredential)
+                          ListTile(
+                            dense: true,
+                            leading: Icon(Icons.pin_rounded, color: accent),
+                            title: const Text('PIN / Pattern / Password Only', style: TextStyle(color: Colors.white, fontSize: 13)),
+                            trailing: s.appLockType == 'credential' ? Icon(Icons.check_rounded, color: accent) : null,
+                            onTap: () => Navigator.pop(ctx, 'credential'),
+                          ),
+                        if (!_hasBiometric && !_hasCredential)
+                          const Padding(
+                            padding: EdgeInsets.all(16),
+                            child: Text('No screen lock or biometric enrolled in Android Settings.', style: TextStyle(color: Colors.white54, fontSize: 12)),
+                          ),
+                      ],
+                    ),
+                  ),
+                );
+                if (picked != null) {
+                  s.setAppLockType(picked);
+                }
+              },
+            ),
+          ListTile(
+            leading: Icon(Icons.dashboard_customize_rounded, color: accent),
+            title: const Text('Customize Home Layout', style: TextStyle(color: Colors.white, fontSize: 14)),
+            subtitle: const Text('Show/hide quick tiles, reorder sections, or reset layout', style: TextStyle(color: Colors.white54, fontSize: 12)),
+            trailing: const Icon(Icons.chevron_right_rounded, color: Colors.white38),
+            onTap: () => _showCustomizeHomeSheet(s, accent),
           ),
           SwitchListTile(
             activeColor: accent,
@@ -629,14 +1090,6 @@ class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObse
             accent: accent,
             onChanged: (v) => _handlePermissionToggle('notifications', v, Permission.notification),
           ),
-          _permTile(
-            icon: Icons.android_rounded,
-            title: 'Install Unknown Apps',
-            subtitle: 'Installing APKs directly from File Manager',
-            granted: _permStatus['install'] ?? false,
-            accent: accent,
-            onChanged: (v) => _handlePermissionToggle('install', v, Permission.requestInstallPackages),
-          ),
           const Divider(color: Colors.white12),
           Padding(
             padding: const EdgeInsets.all(16),
@@ -657,7 +1110,7 @@ class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObse
                       Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Text('VOID SPACE v0.7', style: TextStyle(color: accent, fontWeight: FontWeight.w900, fontSize: 15, letterSpacing: 1.4)),
+                          Text('VOID SPACE v0.9', style: TextStyle(color: accent, fontWeight: FontWeight.w900, fontSize: 15, letterSpacing: 1.4)),
                           const Text('Offline All-in-One Utility Suite', style: TextStyle(color: Colors.white54, fontSize: 11)),
                         ],
                       ),
@@ -688,6 +1141,140 @@ class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObse
             ),
           ),
         ],
+      ),
+    );
+  }
+
+  Future<void> _showCustomizeHomeSheet(VoidState s, Color accent) async {
+    final sections = List<String>.from(s.homeSectionOrder);
+    final tiles = List<String>.from(s.homeQuickTiles);
+    const sectionLabels = {
+      'quick': 'Quick Tiles Grid',
+      'features': 'Features Accordion',
+      'tools': 'Tools Accordion',
+      'recent': 'Recent Files & Folders',
+    };
+    const allTileDefs = <(String id, String label)>[
+      ('images', 'Images'),
+      ('videos', 'Videos'),
+      ('audio', 'Audio'),
+      ('documents', 'Documents'),
+      ('apks', 'APKs'),
+      ('downloads', 'Downloads'),
+      ('vision', 'Void Vision'),
+      ('sound', 'Void Sound'),
+      ('transfer', 'Void Transfer'),
+      ('note', 'Void Note'),
+    ];
+
+    await showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: const Color(0xFF0E0E15),
+      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(22))),
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setM) => SafeArea(
+          child: SizedBox(
+            height: 520,
+            child: Column(
+              children: [
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 14, 12, 6),
+                  child: Row(
+                    children: [
+                      Icon(Icons.dashboard_customize_rounded, color: accent, size: 20),
+                      const SizedBox(width: 8),
+                      const Expanded(child: Text('CUSTOMIZE HOME LAYOUT', style: TextStyle(color: Colors.white, fontWeight: FontWeight.w900, fontSize: 13, letterSpacing: 1.2))),
+                      TextButton(
+                        onPressed: () {
+                          setM(() {
+                            sections
+                              ..clear()
+                              ..addAll(['quick', 'features', 'tools', 'recent']);
+                            tiles
+                              ..clear()
+                              ..addAll(['images', 'videos', 'audio', 'documents', 'apks', 'downloads']);
+                          });
+                          s.setHomeSectionOrder(sections);
+                          s.setHomeQuickTiles(tiles);
+                        },
+                        child: const Text('RESET', style: TextStyle(color: Colors.white54, fontSize: 11, fontWeight: FontWeight.bold)),
+                      ),
+                      TextButton(
+                        onPressed: () => Navigator.pop(ctx),
+                        child: Text('DONE', style: TextStyle(color: accent, fontWeight: FontWeight.w900)),
+                      ),
+                    ],
+                  ),
+                ),
+                const Divider(color: Colors.white12, height: 1),
+                Expanded(
+                  child: ListView(
+                    padding: const EdgeInsets.all(14),
+                    children: [
+                      const Text('TIP: YOU CAN ALSO LONG-PRESS & DRAG DIRECTLY ON HOME', style: TextStyle(color: Colors.white38, fontSize: 10, fontWeight: FontWeight.bold, letterSpacing: 0.8)),
+                      const SizedBox(height: 12),
+                      const Text('SECTION ORDER (DRAG TO REORDER)', style: TextStyle(color: Colors.white54, fontSize: 10, fontWeight: FontWeight.w900, letterSpacing: 1.1)),
+                      const SizedBox(height: 6),
+                      ReorderableListView.builder(
+                        shrinkWrap: true,
+                        physics: const NeverScrollableScrollPhysics(),
+                        itemCount: sections.length,
+                        onReorder: (o, n) {
+                          setM(() {
+                            if (n > o) n -= 1;
+                            final m = sections.removeAt(o);
+                            sections.insert(n, m);
+                          });
+                          s.setHomeSectionOrder(sections);
+                        },
+                        itemBuilder: (_, i) {
+                          final key = sections[i];
+                          return Card(
+                            key: ValueKey('hsec_$key'),
+                            color: const Color(0xFF14141F),
+                            margin: const EdgeInsets.only(bottom: 6),
+                            child: ListTile(
+                              dense: true,
+                              title: Text(sectionLabels[key] ?? key, style: const TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.w600)),
+                              trailing: ReorderableDragStartListener(index: i, child: const Icon(Icons.drag_handle_rounded, color: Colors.white54)),
+                            ),
+                          );
+                        },
+                      ),
+                      const SizedBox(height: 14),
+                      const Text('QUICK TILES ON HOME (TAP TO SHOW / HIDE)', style: TextStyle(color: Colors.white54, fontSize: 10, fontWeight: FontWeight.w900, letterSpacing: 1.1)),
+                      const SizedBox(height: 8),
+                      Wrap(
+                        spacing: 6,
+                        runSpacing: 6,
+                        children: allTileDefs.map((td) {
+                          final active = tiles.contains(td.$1);
+                          return FilterChip(
+                            selected: active,
+                            selectedColor: accent,
+                            backgroundColor: const Color(0xFF151520),
+                            label: Text(td.$2, style: TextStyle(color: active ? Colors.white : Colors.white70, fontSize: 11)),
+                            onSelected: (v) {
+                              setM(() {
+                                if (v && !tiles.contains(td.$1)) {
+                                  tiles.add(td.$1);
+                                } else if (!v) {
+                                  tiles.remove(td.$1);
+                                }
+                              });
+                              s.setHomeQuickTiles(tiles);
+                            },
+                          );
+                        }).toList(),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
       ),
     );
   }

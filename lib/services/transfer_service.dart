@@ -59,6 +59,7 @@ class TransferService extends ChangeNotifier {
   // Live Transfer Progress
   String? activeTransferName;
   double activeTransferProgress = 0.0;
+  double activeTransferSpeedBps = 0.0;
   bool isTransferring = false;
   String? lastStatusMessage;
   final List<TransferRecord> sessionReceived = [];
@@ -517,15 +518,19 @@ async function uploadFiles() {
 
           final expected = req.contentLength;
           int received = 0;
+          final sw = Stopwatch()..start();
           final sink = File(outPath).openWrite();
           await for (final chunk in req) {
             sink.add(chunk);
             received += chunk.length;
+            final sec = sw.elapsedMilliseconds / 1000.0;
+            if (sec > 0.15) activeTransferSpeedBps = received / sec;
             if (expected > 0) {
               activeTransferProgress = (received / expected).clamp(0.0, 1.0);
               _safeNotify();
             }
           }
+          sw.stop();
           await sink.close();
 
           isTransferring = false;
@@ -649,14 +654,18 @@ async function uploadFiles() {
         final req = await client.postUrl(uri);
         req.contentLength = totalLen;
         int sent = 0;
+        final sw = Stopwatch()..start();
         await for (final chunk in file.openRead()) {
           req.add(chunk);
           sent += chunk.length;
+          final sec = sw.elapsedMilliseconds / 1000.0;
+          if (sec > 0.15) activeTransferSpeedBps = sent / sec;
           if (totalLen > 0) {
             activeTransferProgress = (sent / totalLen).clamp(0.0, 1.0);
             _safeNotify();
           }
         }
+        sw.stop();
         final resp = await req.close();
         await resp.drain();
 

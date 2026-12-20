@@ -285,13 +285,104 @@ class _MxVideoPlayerScreenState extends State<MxVideoPlayerScreen> {
     _flashHud('Aspect: ${_aspectMode.name.toUpperCase()}', Icons.aspect_ratio_rounded);
   }
 
-  void _cycleSpeed() async {
-    const speeds = [0.5, 0.75, 1.0, 1.25, 1.5, 2.0];
-    final nextIdx = (speeds.indexOf(_playbackSpeed) + 1) % speeds.length;
-    _playbackSpeed = speeds[nextIdx];
+  void _setSpeed(double s) async {
+    _playbackSpeed = s;
     await _controller?.setPlaybackSpeed(_playbackSpeed);
-    setState(() {});
+    if (mounted) setState(() {});
     _flashHud('Speed: ${_playbackSpeed}x', Icons.speed_rounded);
+  }
+
+  void _showMoreMenu() {
+    _hideTimer?.cancel();
+    showModalBottomSheet(
+      context: context,
+      backgroundColor: const Color(0xFF101018),
+      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(18))),
+      builder: (ctx) => SafeArea(
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 14, 16, 6),
+                child: Row(
+                  children: [
+                    Icon(Icons.tune_rounded, color: widget.accentColor, size: 19),
+                    const SizedBox(width: 8),
+                    Text('PLAYER OPTIONS', style: TextStyle(color: widget.accentColor, fontWeight: FontWeight.w900, fontSize: 13, letterSpacing: 1.2)),
+                  ],
+                ),
+              ),
+              const Divider(color: Colors.white12),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text('PLAYBACK SPEED', style: TextStyle(color: Colors.white54, fontSize: 10, fontWeight: FontWeight.w900, letterSpacing: 1.1)),
+                    const SizedBox(height: 8),
+                    Wrap(
+                      spacing: 6,
+                      runSpacing: 6,
+                      children: [0.5, 0.75, 1.0, 1.25, 1.5, 2.0].map((sp) {
+                        final sel = (_playbackSpeed - sp).abs() < 0.01;
+                        return ChoiceChip(
+                          selected: sel,
+                          selectedColor: widget.accentColor,
+                          backgroundColor: const Color(0xFF171724),
+                          label: Text('${sp}x', style: TextStyle(color: sel ? Colors.white : Colors.white70, fontSize: 12, fontWeight: FontWeight.bold)),
+                          onSelected: (_) {
+                            Navigator.pop(ctx);
+                            _setSpeed(sp);
+                          },
+                        );
+                      }).toList(),
+                    ),
+                  ],
+                ),
+              ),
+              ListTile(
+                dense: true,
+                leading: const Icon(Icons.picture_in_picture_alt_rounded, color: Colors.white70),
+                title: const Text('Floating Window (PiP)', style: TextStyle(color: Colors.white, fontSize: 13)),
+                onTap: () async {
+                  Navigator.pop(ctx);
+                  setState(() => _showControls = false);
+                  await NativeBridge.enterPip();
+                },
+              ),
+              ListTile(
+                dense: true,
+                leading: const Icon(Icons.subtitles_rounded, color: Colors.white70),
+                title: Text(_subtitleFileName ?? 'Subtitles (.srt / .vtt)', style: const TextStyle(color: Colors.white, fontSize: 13)),
+                onTap: () {
+                  Navigator.pop(ctx);
+                  _openSubtitleMenu();
+                },
+              ),
+              ListTile(
+                dense: true,
+                leading: Icon(_freePortraitEnabled ? Icons.screen_rotation_rounded : Icons.stay_current_landscape_rounded, color: Colors.white70),
+                title: Text(_freePortraitEnabled ? 'Auto-Rotate (Portrait + Landscape)' : 'Rotatable Landscape', style: const TextStyle(color: Colors.white, fontSize: 13)),
+                onTap: () {
+                  Navigator.pop(ctx);
+                  _toggleOrientationMode();
+                },
+              ),
+              ListTile(
+                dense: true,
+                leading: const Icon(Icons.stop_circle_outlined, color: Colors.redAccent),
+                title: const Text('Stop & Close Player', style: TextStyle(color: Colors.redAccent, fontSize: 13, fontWeight: FontWeight.bold)),
+                onTap: () {
+                  Navigator.pop(ctx);
+                  _stopAndExit();
+                },
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
   }
 
   void _flashHud(String label, IconData icon) {
@@ -693,36 +784,30 @@ class _MxVideoPlayerScreenState extends State<MxVideoPlayerScreen> {
                 Expanded(
                   child: Text(p.basename(_currentPath), style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 13), overflow: TextOverflow.ellipsis),
                 ),
-                IconButton(
-                  icon: const Icon(Icons.picture_in_picture_alt_rounded, color: Colors.white),
-                  tooltip: 'Floating Window (PiP)',
-                  onPressed: () async {
-                    setState(() => _showControls = false);
-                    await NativeBridge.enterPip();
-                  },
-                ),
-                IconButton(
-                  icon: const Icon(Icons.stop_circle_outlined, color: Colors.redAccent),
-                  tooltip: 'Stop & Close',
-                  onPressed: _stopAndExit,
-                ),
-                IconButton(icon: const Icon(Icons.subtitles_rounded, color: Colors.white), onPressed: _openSubtitleMenu),
-                TextButton(
-                  onPressed: _cycleSpeed,
-                  child: Text('${_playbackSpeed}x', style: TextStyle(color: widget.accentColor, fontWeight: FontWeight.bold)),
-                ),
-                IconButton(
-                  icon: Icon(
-                    _freePortraitEnabled ? Icons.screen_rotation_rounded : Icons.stay_current_landscape_rounded,
-                    color: _freePortraitEnabled ? widget.accentColor : Colors.white,
+                if (_playbackSpeed != 1.0)
+                  Padding(
+                    padding: const EdgeInsets.only(right: 4),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                      decoration: BoxDecoration(color: widget.accentColor.withOpacity(0.22), borderRadius: BorderRadius.circular(6)),
+                      child: Text('${_playbackSpeed}x', style: TextStyle(color: widget.accentColor, fontSize: 11, fontWeight: FontWeight.bold)),
+                    ),
                   ),
-                  tooltip: 'Toggle Portrait / Landscape Rotation',
-                  onPressed: _toggleOrientationMode,
+                IconButton(
+                  icon: const Icon(Icons.more_vert_rounded, color: Colors.white),
+                  tooltip: 'More Options',
+                  onPressed: _showMoreMenu,
                 ),
               ],
             ),
           ),
-          const Spacer(),
+          Expanded(
+            child: GestureDetector(
+              behavior: HitTestBehavior.translucent,
+              onTap: _toggleControls,
+              child: const SizedBox.expand(),
+            ),
+          ),
           Container(
             padding: const EdgeInsets.fromLTRB(10, 6, 10, 12),
             decoration: const BoxDecoration(

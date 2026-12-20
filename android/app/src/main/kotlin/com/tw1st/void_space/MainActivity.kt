@@ -234,7 +234,7 @@ class MainActivity : FlutterFragmentActivity() {
                     ioScope.launch {
                         try {
                             val srcApk = File(applicationInfo.sourceDir)
-                            val outApk = File(cacheDir, "VoidSpace_v0.7.apk")
+                            val outApk = File(cacheDir, "VoidSpace_v0.9.apk")
                             srcApk.copyTo(outApk, overwrite = true)
                             withContext(Dispatchers.Main) {
                                 shareFilesExternal(listOf(outApk.absolutePath))
@@ -367,6 +367,17 @@ class MainActivity : FlutterFragmentActivity() {
                             }
                         }
                     }
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                        try {
+                            val sm = getSystemService(Context.STORAGE_SERVICE) as android.os.storage.StorageManager
+                            for (vol in sm.storageVolumes) {
+                                val d = vol.directory
+                                if (d != null && d.exists() && d.canRead() && !roots.contains(d.absolutePath)) {
+                                    roots.add(d.absolutePath)
+                                }
+                            }
+                        } catch (_: Exception) {}
+                    }
                     result.success(roots)
                 }
 
@@ -426,7 +437,7 @@ class MainActivity : FlutterFragmentActivity() {
                     }
                 }
 
-                // --- Banking-Style Device Lock (Biometric / Pattern / PIN / Password) ---
+                // --- Device Lock (Biometric / Pattern / PIN / Password) ---
                 "canAuthenticateDevice" -> {
                     val bm = BiometricManager.from(this)
                     val authenticators = BiometricManager.Authenticators.BIOMETRIC_WEAK or
@@ -434,9 +445,16 @@ class MainActivity : FlutterFragmentActivity() {
                     val can = bm.canAuthenticate(authenticators) == BiometricManager.BIOMETRIC_SUCCESS
                     result.success(can)
                 }
+                "getAvailableLockTypes" -> {
+                    val bm = BiometricManager.from(this)
+                    val hasBio = bm.canAuthenticate(BiometricManager.Authenticators.BIOMETRIC_WEAK) == BiometricManager.BIOMETRIC_SUCCESS
+                    val hasCred = bm.canAuthenticate(BiometricManager.Authenticators.DEVICE_CREDENTIAL) == BiometricManager.BIOMETRIC_SUCCESS
+                    result.success(mapOf("biometric" to hasBio, "credential" to hasCred))
+                }
                 "authenticateDevice" -> {
                     val title = call.argument<String>("title") ?: "Unlock Void Space"
                     val subtitle = call.argument<String>("subtitle") ?: "Use your device fingerprint, face, PIN, or pattern"
+                    val lockType = call.argument<String>("lockType") ?: "any"
                     runOnUiThread {
                         val executor = ContextCompat.getMainExecutor(this)
                         val prompt = BiometricPrompt(this, executor, object : BiometricPrompt.AuthenticationCallback() {
@@ -447,16 +465,26 @@ class MainActivity : FlutterFragmentActivity() {
                                 result.success(false)
                             }
                         })
-                        val info = BiometricPrompt.PromptInfo.Builder()
+                        val builder = BiometricPrompt.PromptInfo.Builder()
                             .setTitle(title)
                             .setSubtitle(subtitle)
-                            .setAllowedAuthenticators(
-                                BiometricManager.Authenticators.BIOMETRIC_WEAK or
-                                    BiometricManager.Authenticators.DEVICE_CREDENTIAL
-                            )
-                            .build()
+                        when (lockType) {
+                            "biometric" -> {
+                                builder.setAllowedAuthenticators(BiometricManager.Authenticators.BIOMETRIC_WEAK)
+                                builder.setNegativeButtonText("Cancel")
+                            }
+                            "credential" -> {
+                                builder.setAllowedAuthenticators(BiometricManager.Authenticators.DEVICE_CREDENTIAL)
+                            }
+                            else -> {
+                                builder.setAllowedAuthenticators(
+                                    BiometricManager.Authenticators.BIOMETRIC_WEAK or
+                                        BiometricManager.Authenticators.DEVICE_CREDENTIAL
+                                )
+                            }
+                        }
                         try {
-                            prompt.authenticate(info)
+                            prompt.authenticate(builder.build())
                         } catch (_: Exception) {
                             result.success(false)
                         }
@@ -645,10 +673,10 @@ class MainActivity : FlutterFragmentActivity() {
                     ioScope.launch {
                         try {
                             ensureYtDlpInit()
-                            val ver = try { YoutubeDL.getInstance().version(applicationContext) } catch (_: Exception) { "bundled" }
+                            val ver = try { YoutubeDL.getInstance().version(applicationContext) } catch (_: Throwable) { "bundled" }
                             withContext(Dispatchers.Main) { result.success(mapOf("ok" to true, "version" to (ver ?: "ready"))) }
-                        } catch (e: Exception) {
-                            withContext(Dispatchers.Main) { result.success(mapOf("ok" to false, "error" to (e.message ?: "Init error"))) }
+                        } catch (e: Throwable) {
+                            withContext(Dispatchers.Main) { result.success(mapOf("ok" to false, "error" to (e.message ?: e.javaClass.simpleName))) }
                         }
                     }
                 }
@@ -657,13 +685,13 @@ class MainActivity : FlutterFragmentActivity() {
                         try {
                             ensureYtDlpInit()
                             val status = YoutubeDL.getInstance().updateYoutubeDL(applicationContext, YoutubeDL.UpdateChannel._STABLE)
-                            val ver = try { YoutubeDL.getInstance().version(applicationContext) } catch (_: Exception) { "updated" }
+                            val ver = try { YoutubeDL.getInstance().version(applicationContext) } catch (_: Throwable) { "updated" }
                             withContext(Dispatchers.Main) {
                                 result.success(mapOf("ok" to true, "status" to (status?.name ?: "DONE"), "version" to (ver ?: "latest")))
                             }
-                        } catch (e: Exception) {
+                        } catch (e: Throwable) {
                             withContext(Dispatchers.Main) {
-                                result.success(mapOf("ok" to false, "error" to (e.message ?: "Update failed")))
+                                result.success(mapOf("ok" to false, "error" to (e.message ?: e.javaClass.simpleName)))
                             }
                         }
                     }
@@ -724,9 +752,9 @@ class MainActivity : FlutterFragmentActivity() {
                                     "audioOptions" to audioOptions
                                 ))
                             }
-                        } catch (e: Exception) {
+                        } catch (e: Throwable) {
                             withContext(Dispatchers.Main) {
-                                result.success(mapOf("ok" to false, "error" to (e.message ?: "Failed to fetch link info")))
+                                result.success(mapOf("ok" to false, "error" to (e.message ?: e.javaClass.simpleName)))
                             }
                         }
                     }
@@ -768,8 +796,8 @@ class MainActivity : FlutterFragmentActivity() {
                                 }
                             }
                             withContext(Dispatchers.Main) { result.success(mapOf("ok" to true, "dir" to outFolder.absolutePath)) }
-                        } catch (e: Exception) {
-                            withContext(Dispatchers.Main) { result.success(mapOf("ok" to false, "error" to (e.message ?: "Download failed"))) }
+                        } catch (e: Throwable) {
+                            withContext(Dispatchers.Main) { result.success(mapOf("ok" to false, "error" to (e.message ?: e.javaClass.simpleName))) }
                         }
                     }
                 }
@@ -844,10 +872,11 @@ class MainActivity : FlutterFragmentActivity() {
         }
     }
 
+    @Synchronized
     private fun ensureYtDlpInit() {
         if (!ytdlpInitialized) {
             YoutubeDL.getInstance().init(applicationContext)
-            try { FFmpeg.getInstance().init(applicationContext) } catch (_: Exception) {}
+            try { FFmpeg.getInstance().init(applicationContext) } catch (_: Throwable) {}
             ytdlpInitialized = true
         }
     }

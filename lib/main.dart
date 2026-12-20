@@ -33,7 +33,7 @@ class _VoidSpaceAppState extends State<VoidSpaceApp> {
   Future<void> _boot() async {
     await _state.init();
     await _transfer.init(_state.primaryRoot);
-    if (_state.appLockEnabled && mounted) {
+    if (_state.shouldPromptLockNow && mounted) {
       setState(() => _unlocked = false);
       _promptUnlock();
     }
@@ -42,9 +42,11 @@ class _VoidSpaceAppState extends State<VoidSpaceApp> {
   Future<void> _promptUnlock() async {
     final ok = await NativeBridge.authenticateDevice(
       title: 'Unlock Void Space',
-      subtitle: 'Authenticate with your device fingerprint, face, PIN, or pattern',
+      subtitle: 'Authenticate with your chosen device lock method',
+      lockType: _state.appLockType,
     );
     if (mounted && ok) {
+      _state.markUnlockedToday();
       setState(() => _unlocked = true);
     }
   }
@@ -70,6 +72,13 @@ class _VoidSpaceAppState extends State<VoidSpaceApp> {
       debugShowCheckedModeBanner: false,
       theme: ThemeData.dark().copyWith(
         scaffoldBackgroundColor: const Color(0xFF08080C),
+        pageTransitionsTheme: const PageTransitionsTheme(
+          builders: {
+            TargetPlatform.android: ZoomPageTransitionsBuilder(),
+            TargetPlatform.iOS: ZoomPageTransitionsBuilder(),
+            TargetPlatform.windows: FadeUpwardsPageTransitionsBuilder(),
+          },
+        ),
         colorScheme: ColorScheme.dark(
           primary: accent,
           secondary: accent,
@@ -91,33 +100,39 @@ class _VoidSpaceAppState extends State<VoidSpaceApp> {
           ),
         ),
       ),
-      home: _unlocked
-          ? ExplorerShell(state: _state, transfer: _transfer)
-          : Scaffold(
-              backgroundColor: const Color(0xFF08080C),
-              body: Center(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Image.asset('assets/app_icon.png', width: 92, height: 92),
-                    const SizedBox(height: 18),
-                    const Text('VOID SPACE LOCKED', style: TextStyle(color: Colors.white, fontWeight: FontWeight.w900, fontSize: 16, letterSpacing: 2)),
-                    const SizedBox(height: 16),
-                    ElevatedButton.icon(
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: accent,
-                        foregroundColor: Colors.white,
-                        padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 12),
-                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+      home: AnimatedSwitcher(
+        duration: const Duration(milliseconds: 240),
+        switchInCurve: Curves.easeOutCubic,
+        switchOutCurve: Curves.easeInCubic,
+        child: _unlocked
+            ? ExplorerShell(key: const ValueKey('shell'), state: _state, transfer: _transfer)
+            : Scaffold(
+                key: const ValueKey('lock'),
+                backgroundColor: const Color(0xFF08080C),
+                body: Center(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Image.asset('assets/app_icon.png', width: 92, height: 92),
+                      const SizedBox(height: 18),
+                      const Text('VOID SPACE LOCKED', style: TextStyle(color: Colors.white, fontWeight: FontWeight.w900, fontSize: 16, letterSpacing: 2)),
+                      const SizedBox(height: 16),
+                      ElevatedButton.icon(
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: accent,
+                          foregroundColor: Colors.white,
+                          padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 12),
+                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                        ),
+                        icon: const Icon(Icons.fingerprint_rounded),
+                        label: const Text('UNLOCK', style: TextStyle(fontWeight: FontWeight.w900, letterSpacing: 1.2)),
+                        onPressed: _promptUnlock,
                       ),
-                      icon: const Icon(Icons.fingerprint_rounded),
-                      label: const Text('UNLOCK', style: TextStyle(fontWeight: FontWeight.w900, letterSpacing: 1.2)),
-                      onPressed: _promptUnlock,
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
               ),
-            ),
+      ),
     );
   }
 }

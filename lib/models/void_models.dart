@@ -79,6 +79,7 @@ class FileEntry {
 
 enum VoidTabKind {
   folder, // path == null means Home Dashboard
+  category, // File category browser tab (Images, Videos, Audio, Documents, APKs)
   vision,
   sound,
   reader,
@@ -88,6 +89,7 @@ enum VoidTabKind {
   downloader,
   duplicateFinder,
   storageAnalyzer,
+  safeCleaner,
   apkManager,
   recycleBin,
   themeCustomizer,
@@ -99,6 +101,8 @@ class ExplorerTab {
   final String id;
   VoidTabKind kind;
   String? path; // for VoidTabKind.folder: null means Home Dashboard
+  FileCategory? category; // for VoidTabKind.category
+  String? customTitle; // for VoidTabKind.category
   bool pinned;
   final List<String?> backStack = [];
 
@@ -106,6 +110,8 @@ class ExplorerTab {
     required this.id,
     this.kind = VoidTabKind.folder,
     this.path,
+    this.category,
+    this.customTitle,
     this.pinned = false,
   });
 
@@ -119,6 +125,8 @@ class ExplorerTab {
         final base = p.basename(path!);
         if (base == '0' || base.isEmpty) return 'Internal';
         return base;
+      case VoidTabKind.category:
+        return customTitle ?? 'Category';
       case VoidTabKind.vision:
         return 'Void Vision';
       case VoidTabKind.sound:
@@ -137,6 +145,8 @@ class ExplorerTab {
         return 'Duplicates';
       case VoidTabKind.storageAnalyzer:
         return 'Analyzer';
+      case VoidTabKind.safeCleaner:
+        return 'Cleaner';
       case VoidTabKind.apkManager:
         return 'APK Manager';
       case VoidTabKind.recycleBin:
@@ -154,6 +164,8 @@ class ExplorerTab {
         'id': id,
         'kind': kind.name,
         'path': path,
+        'category': category?.name,
+        'customTitle': customTitle,
         'pinned': pinned,
       };
 
@@ -163,10 +175,16 @@ class ExplorerTab {
       (e) => e.name == kindStr,
       orElse: () => VoidTabKind.folder,
     );
+    final catStr = json['category'] as String?;
+    final cat = catStr == null
+        ? null
+        : FileCategory.values.firstWhere((e) => e.name == catStr, orElse: () => FileCategory.other);
     return ExplorerTab(
       id: json['id'] as String? ?? 'tab_${DateTime.now().microsecondsSinceEpoch}',
       kind: k,
       path: json['path'] as String?,
+      category: cat,
+      customTitle: json['customTitle'] as String?,
       pinned: json['pinned'] as bool? ?? false,
     );
   }
