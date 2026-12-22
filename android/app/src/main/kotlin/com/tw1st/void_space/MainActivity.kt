@@ -16,6 +16,7 @@ import android.graphics.pdf.PdfRenderer
 import android.location.LocationManager
 import android.media.AudioManager
 import android.media.MediaMetadataRetriever
+import android.media.MediaPlayer
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
@@ -33,8 +34,10 @@ import android.os.Looper
 import android.os.ParcelFileDescriptor
 import android.os.StatFs
 import android.provider.MediaStore
+import android.provider.OpenableColumns
 import android.provider.Settings
 import android.speech.tts.TextToSpeech
+import android.view.WindowManager
 import java.net.Inet4Address
 import java.net.NetworkInterface
 import android.util.Rational
@@ -67,6 +70,7 @@ class MainActivity : FlutterFragmentActivity() {
     private val FFT_CHANNEL = "com.tw1st.void_space/fft"
     private var methodChannel: MethodChannel? = null
     private var pendingLaunchTarget: String? = null
+    private var introPlayer: MediaPlayer? = null
     @Volatile private var isVideoPlayingForPip = false
     private val thumbSemaphore = Semaphore(3)
 
@@ -91,7 +95,7 @@ class MainActivity : FlutterFragmentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        pendingLaunchTarget = intent?.getStringExtra("launch_target")
+        pendingLaunchTarget = extractTargetFromIntent(intent)
         try {
             PDFBoxResourceLoader.init(applicationContext)
         } catch (_: Exception) {}
@@ -106,7 +110,7 @@ class MainActivity : FlutterFragmentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        val target = intent.getStringExtra("launch_target")
+        val target = extractTargetFromIntent(intent)
         if (target != null) {
             pendingLaunchTarget = target
             methodChannel?.invokeMethod("onLaunchTarget", target)
@@ -146,6 +150,7 @@ class MainActivity : FlutterFragmentActivity() {
     }
 
     override fun onDestroy() {
+        stopIntroAudio()
         VoidAudioService.onFftListener = null
         releaseMulticastLock()
         stopLocalHotspot()
@@ -228,7 +233,7 @@ class MainActivity : FlutterFragmentActivity() {
                     ioScope.launch {
                         try {
                             val srcApk = File(applicationInfo.sourceDir)
-                            val outApk = File(cacheDir, "VoidSpace_v0.10.apk")
+                            val outApk = File(cacheDir, "VoidSpace_v0.11.apk")
                             srcApk.copyTo(outApk, overwrite = true)
                             withContext(Dispatchers.Main) {
                                 shareFilesExternal(listOf(outApk.absolutePath))
@@ -410,9 +415,36 @@ class MainActivity : FlutterFragmentActivity() {
                     result.success(true)
                 }
 
-                // --- Picture-in-Picture (Void Vision Floating Window & Auto-PiP) ---
+                // --- Picture-in-Picture (Void Vision Floating Window & Auto-PiP) + Keep Screen On + Intro Audio ---
                 "setVideoPlayingState" -> {
-                    isVideoPlayingForPip = call.argument<Boolean>("playing") ?: false
+                    val playing = call.argument<Boolean>("playing") ?: false
+                    isVideoPlayingForPip = playing
+                    runOnUiThread {
+                        if (playing) {
+                            window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                        } else {
+                            window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                        }
+                    }
+                    result.success(true)
+                }
+                "setKeepScreenOn" -> {
+                    val on = call.argument<Boolean>("on") ?: false
+                    runOnUiThread {
+                        if (on) {
+                            window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                        } else {
+                            window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                        }
+                    }
+                    result.success(true)
+                }
+                "playIntroAudio" -> {
+                    playIntroAudio()
+                    result.success(true)
+                }
+                "stopIntroAudio" -> {
+                    stopIntroAudio()
                     result.success(true)
                 }
                 "enterPip" -> {
@@ -1108,5 +1140,119 @@ class MainActivity : FlutterFragmentActivity() {
             }
             startActivity(Intent.createChooser(intent, "Share ${uris.size} files via"))
         }
+    }
+
+    private fun playIntroAudio() {
+        runOnUiThread {
+            try {
+                stopIntroAudio()
+                val mp = MediaPlayer.create(applicationContext, R.raw.twist_intro)
+                if (mp != null) {
+                    introPlayer = mp
+                    mp.setOnCompletionListener {
+                        try {
+                            it.release()
+                        } catch (_: Exception) {}
+                        if (introPlayer === it) introPlayer = null
+                    }
+                    mp.start()
+                }
+            } catch (_: Exception) {}
+        }
+    }
+
+    private fun stopIntroAudio() {
+        runOnUiThread {
+            try {
+                introPlayer?.let { mp ->
+                    try {
+                        if (mp.isPlaying) mp.stop()
+                    } catch (_: Exception) {}
+                    try {
+                        mp.release()
+                    } catch (_: Exception) {}
+                }
+            } catch (_: Exception) {}
+            introPlayer = null
+        }
+    }
+
+    private fun extractTargetFromIntent(intent: Intent?): String? {
+        if (intent == null) return null
+        val widgetTarget = intent.getStringExtra("launch_target")
+        if (!widgetTarget.isNullOrBlank()) return widgetTarget
+
+        if (intent.action == Intent.ACTION_VIEW) {
+            val uri = intent.data ?: return null
+            val resolved = resolveExternalUriToPath(uri, intent.type)
+            if (!resolved.isNullOrBlank()) {
+                return "open_file:$resolved"
+            }
+        }
+        return null
+    }
+
+    private fun resolveExternalUriToPath(uri: Uri, fallbackMime: String?): String? {
+        try {
+            if (uri.scheme.equals("file", ignoreCase = true)) {
+                val p = uri.path
+                if (!p.isNullOrBlank() && File(p).exists()) return p
+            }
+
+            if (uri.scheme.equals("content", ignoreCase = true)) {
+                // 1) Try direct filesystem path if provider exposes _data and file is readable
+                try {
+                    contentResolver.query(uri, arrayOf(MediaStore.MediaColumns.DATA), null, null, null)?.use { c ->
+                        if (c.moveToFirst()) {
+                            val col = c.getColumnIndex(MediaStore.MediaColumns.DATA)
+                            if (col >= 0) {
+                                val directPath = c.getString(col)
+                                if (!directPath.isNullOrBlank()) {
+                                    val f = File(directPath)
+                                    if (f.exists() && f.canRead()) return f.absolutePath
+                                }
+                            }
+                        }
+                    }
+                } catch (_: Exception) {}
+
+                // 2) Copy content stream into cacheDir/opened_external with proper display name & extension
+                var displayName: String? = null
+                try {
+                    contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+                        if (c.moveToFirst()) {
+                            val idx = c.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                            if (idx >= 0) displayName = c.getString(idx)
+                        }
+                    }
+                } catch (_: Exception) {}
+
+                val mime = contentResolver.getType(uri) ?: fallbackMime
+                val extFromMime = if (!mime.isNullOrBlank()) {
+                    MimeTypeMap.getSingleton().getExtensionFromMimeType(mime)
+                } else null
+
+                var safeName = (displayName ?: uri.lastPathSegment ?: "external_file")
+                    .replace(Regex("[\\\\/:*?\"<>|]"), "_")
+                    .trim()
+                if (safeName.isEmpty()) safeName = "external_file"
+                if (!safeName.contains('.') && !extFromMime.isNullOrBlank()) {
+                    safeName = "$safeName.$extFromMime"
+                }
+
+                val outDir = File(cacheDir, "opened_external")
+                if (!outDir.exists()) outDir.mkdirs()
+                val outFile = File(outDir, safeName)
+                contentResolver.openInputStream(uri)?.use { input ->
+                    FileOutputStream(outFile).use { output ->
+                        input.copyTo(output, 64 * 1024)
+                    }
+                } ?: return null
+                if (outFile.exists() && outFile.length() > 0L) {
+                    return outFile.absolutePath
+                }
+            }
+        } catch (_: Exception) {}
+        return null
     }
 }

@@ -4,6 +4,7 @@ import 'engine/void_state.dart';
 import 'services/native_bridge.dart';
 import 'services/transfer_service.dart';
 import 'ui/screens/explorer_shell.dart';
+import 'ui/widgets/twist_splash_screen.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
@@ -12,7 +13,8 @@ void main() {
 }
 
 class VoidSpaceApp extends StatefulWidget {
-  const VoidSpaceApp({super.key});
+  final bool showSplash;
+  const VoidSpaceApp({super.key, this.showSplash = true});
 
   @override
   State<VoidSpaceApp> createState() => _VoidSpaceAppState();
@@ -21,7 +23,7 @@ class VoidSpaceApp extends StatefulWidget {
 class _VoidSpaceAppState extends State<VoidSpaceApp> {
   final VoidState _state = VoidState();
   final TransferService _transfer = TransferService();
-  bool _unlocked = true;
+  final ValueNotifier<bool> _unlocked = ValueNotifier<bool>(true);
 
   @override
   void initState() {
@@ -34,7 +36,7 @@ class _VoidSpaceAppState extends State<VoidSpaceApp> {
     await _state.init();
     await _transfer.init(_state.primaryRoot);
     if (_state.shouldPromptLockNow && mounted) {
-      setState(() => _unlocked = false);
+      _unlocked.value = false;
       _promptUnlock();
     }
   }
@@ -47,13 +49,14 @@ class _VoidSpaceAppState extends State<VoidSpaceApp> {
     );
     if (mounted && ok) {
       _state.markUnlockedToday();
-      setState(() => _unlocked = true);
+      _unlocked.value = true;
     }
   }
 
   @override
   void dispose() {
     _state.removeListener(_onThemeChange);
+    _unlocked.dispose();
     _state.dispose();
     _transfer.dispose();
     super.dispose();
@@ -66,6 +69,12 @@ class _VoidSpaceAppState extends State<VoidSpaceApp> {
   @override
   Widget build(BuildContext context) {
     final accent = _state.accentColor;
+    final host = _VoidMainHost(
+      state: _state,
+      transfer: _transfer,
+      unlocked: _unlocked,
+      onUnlock: _promptUnlock,
+    );
 
     return MaterialApp(
       title: 'Void Space',
@@ -100,39 +109,71 @@ class _VoidSpaceAppState extends State<VoidSpaceApp> {
           ),
         ),
       ),
-      home: AnimatedSwitcher(
-        duration: const Duration(milliseconds: 240),
-        switchInCurve: Curves.easeOutCubic,
-        switchOutCurve: Curves.easeInCubic,
-        child: _unlocked
-            ? ExplorerShell(key: const ValueKey('shell'), state: _state, transfer: _transfer)
-            : Scaffold(
-                key: const ValueKey('lock'),
-                backgroundColor: const Color(0xFF08080C),
-                body: Center(
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Image.asset('assets/app_icon.png', width: 92, height: 92),
-                      const SizedBox(height: 18),
-                      const Text('VOID SPACE LOCKED', style: TextStyle(color: Colors.white, fontWeight: FontWeight.w900, fontSize: 16, letterSpacing: 2)),
-                      const SizedBox(height: 16),
-                      ElevatedButton.icon(
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: accent,
-                          foregroundColor: Colors.white,
-                          padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 12),
-                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+      home: widget.showSplash
+          ? Tw1sTSplashScreen(
+              logoAssetPath: 'assets/twist_logo.png',
+              onStartAudio: NativeBridge.playIntroAudio,
+              onStopAudio: NativeBridge.stopIntroAudio,
+              nextScreen: host,
+            )
+          : host,
+    );
+  }
+}
+
+class _VoidMainHost extends StatelessWidget {
+  final VoidState state;
+  final TransferService transfer;
+  final ValueNotifier<bool> unlocked;
+  final VoidCallback onUnlock;
+
+  const _VoidMainHost({
+    required this.state,
+    required this.transfer,
+    required this.unlocked,
+    required this.onUnlock,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return ValueListenableBuilder<bool>(
+      valueListenable: unlocked,
+      builder: (_, isUnlocked, __) {
+        final accent = state.accentColor;
+        return AnimatedSwitcher(
+          duration: const Duration(milliseconds: 240),
+          switchInCurve: Curves.easeOutCubic,
+          switchOutCurve: Curves.easeInCubic,
+          child: isUnlocked
+              ? ExplorerShell(key: const ValueKey('shell'), state: state, transfer: transfer)
+              : Scaffold(
+                  key: const ValueKey('lock'),
+                  backgroundColor: const Color(0xFF08080C),
+                  body: Center(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Image.asset('assets/app_icon.png', width: 92, height: 92),
+                        const SizedBox(height: 18),
+                        const Text('VOID SPACE LOCKED', style: TextStyle(color: Colors.white, fontWeight: FontWeight.w900, fontSize: 16, letterSpacing: 2)),
+                        const SizedBox(height: 16),
+                        ElevatedButton.icon(
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor: accent,
+                            foregroundColor: Colors.white,
+                            padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 12),
+                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                          ),
+                          icon: const Icon(Icons.fingerprint_rounded),
+                          label: const Text('UNLOCK', style: TextStyle(fontWeight: FontWeight.w900, letterSpacing: 1.2)),
+                          onPressed: onUnlock,
                         ),
-                        icon: const Icon(Icons.fingerprint_rounded),
-                        label: const Text('UNLOCK', style: TextStyle(fontWeight: FontWeight.w900, letterSpacing: 1.2)),
-                        onPressed: _promptUnlock,
-                      ),
-                    ],
+                      ],
+                    ),
                   ),
                 ),
-              ),
-      ),
+        );
+      },
     );
   }
 }

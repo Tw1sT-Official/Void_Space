@@ -59,12 +59,14 @@ class _MxVideoPlayerScreenState extends State<MxVideoPlayerScreen> {
   double _brightnessVal = 0.5;
   double _volumeVal = 0.5;
 
-  // Uncapped Smooth Horizontal Seek State
+  // MX Player-Style Smooth Horizontal Seek State + Live Frame Scrubbing
   String? _hudLabel;
   IconData? _hudIcon;
   double _dragAccumDx = 0.0;
   Duration _gestureStartPos = Duration.zero;
   Duration? _pendingSeekPos;
+  DateTime _lastLiveSeekAt = DateTime.fromMillisecondsSinceEpoch(0);
+  bool _liveSeekInFlight = false;
 
   // Subtitles
   List<_SubCue> _subtitles = [];
@@ -99,6 +101,7 @@ class _MxVideoPlayerScreenState extends State<MxVideoPlayerScreen> {
   void dispose() {
     _pauseAutoStopTimer?.cancel();
     NativeBridge.setVideoPlayingState(false);
+    NativeBridge.setKeepScreenOn(false);
     _saveResumeNow();
     _hideTimer?.cancel();
     _controller?.dispose();
@@ -110,6 +113,7 @@ class _MxVideoPlayerScreenState extends State<MxVideoPlayerScreen> {
 
   void _syncPauseAutoStop(bool isPlaying) {
     NativeBridge.setVideoPlayingState(isPlaying);
+    NativeBridge.setKeepScreenOn(isPlaying);
     if (isPlaying) {
       _pauseAutoStopTimer?.cancel();
       _pauseAutoStopTimer = null;
@@ -125,6 +129,7 @@ class _MxVideoPlayerScreenState extends State<MxVideoPlayerScreen> {
   void _stopAndExit() {
     _pauseAutoStopTimer?.cancel();
     NativeBridge.setVideoPlayingState(false);
+    NativeBridge.setKeepScreenOn(false);
     _saveResumeNow();
     _controller?.pause();
     if (mounted) Navigator.pop(context);
@@ -584,17 +589,16 @@ class _MxVideoPlayerScreenState extends State<MxVideoPlayerScreen> {
                       _dragAccumDx = 0.0;
                       _gestureStartPos = val.position;
                       _pendingSeekPos = _gestureStartPos;
+                      _lastLiveSeekAt = DateTime.fromMillisecondsSinceEpoch(0);
                     },
               onHorizontalDragUpdate: _isLocked
                   ? null
                   : (details) {
-                      // Smooth uncapped scrubbing across the full video duration!
+                      // MX Player-calibrated seek sensitivity: ~1 second per ~7 logical pixels
+                      // (~25-30 seconds for a half-screen swipe regardless of total movie length)
                       _dragAccumDx += details.delta.dx;
-                      final screenW = MediaQuery.of(context).size.width.clamp(240.0, 2000.0);
                       final totalMs = val.duration.inMilliseconds;
-                      // Full screen width swipe smoothly spans 40% of video duration (minimum 90 seconds)
-                      final spanMs = (totalMs * 0.40).clamp(90000.0, totalMs.toDouble().clamp(90000.0, 7200000.0));
-                      final deltaMs = ((_dragAccumDx / screenW) * spanMs).round();
+                      final deltaMs = (_dragAccumDx * 145).round();
                       final targetMs = (_gestureStartPos.inMilliseconds + deltaMs).clamp(0, totalMs);
                       final next = Duration(milliseconds: targetMs);
                       _pendingSeekPos = next;
@@ -603,16 +607,28 @@ class _MxVideoPlayerScreenState extends State<MxVideoPlayerScreen> {
                         _hudIcon = diffSec >= 0 ? Icons.fast_forward_rounded : Icons.fast_rewind_rounded;
                         _hudLabel = '${_fmtDur(next)}  (${diffSec >= 0 ? "+" : ""}${diffSec}s)';
                       });
+                      // Live video frame scrubbing while dragging (throttled ~120ms for smooth decoder preview)
+                      final now = DateTime.now();
+                      if (!_liveSeekInFlight && now.difference(_lastLiveSeekAt).inMilliseconds >= 120) {
+                        _lastLiveSeekAt = now;
+                        _liveSeekInFlight = true;
+                        ctrl.seekTo(next).whenComplete(() {
+                          _liveSeekInFlight = false;
+                        });
+                      }
                     },
               onHorizontalDragEnd: (_) async {
                 if (!_isLocked && _pendingSeekPos != null) {
-                  await ctrl.seekTo(_pendingSeekPos!);
-                  _saveResumeNow();
+                  final target = _pendingSeekPos!;
                   _pendingSeekPos = null;
-                  setState(() {
-                    _hudLabel = null;
-                    _hudIcon = null;
-                  });
+                  await ctrl.seekTo(target);
+                  _saveResumeNow();
+                  if (mounted) {
+                    setState(() {
+                      _hudLabel = null;
+                      _hudIcon = null;
+                    });
+                  }
                 }
               },
               child: InteractiveViewer(

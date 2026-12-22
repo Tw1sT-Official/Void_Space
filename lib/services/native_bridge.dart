@@ -276,6 +276,27 @@ class NativeBridge {
     } catch (_) {}
   }
 
+  static Future<void> setKeepScreenOn(bool on) async {
+    if (!Platform.isAndroid) return;
+    try {
+      await _channel.invokeMethod('setKeepScreenOn', {'on': on});
+    } catch (_) {}
+  }
+
+  static Future<void> playIntroAudio() async {
+    if (!Platform.isAndroid) return;
+    try {
+      await _channel.invokeMethod('playIntroAudio');
+    } catch (_) {}
+  }
+
+  static Future<void> stopIntroAudio() async {
+    if (!Platform.isAndroid) return;
+    try {
+      await _channel.invokeMethod('stopIntroAudio');
+    } catch (_) {}
+  }
+
   static Future<bool> enterPip() async {
     if (!Platform.isAndroid) return false;
     try {

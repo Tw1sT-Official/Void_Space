@@ -1120,7 +1120,7 @@ class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObse
                       Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Text('VOID SPACE v0.10', style: TextStyle(color: accent, fontWeight: FontWeight.w900, fontSize: 15, letterSpacing: 1.4)),
+                          Text('VOID SPACE v0.11', style: TextStyle(color: accent, fontWeight: FontWeight.w900, fontSize: 15, letterSpacing: 1.4)),
                           const Text('Offline All-in-One Utility Suite', style: TextStyle(color: Colors.white54, fontSize: 11)),
                         ],
                       ),
@@ -1140,7 +1140,10 @@ class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObse
                   const Divider(color: Colors.white12, height: 22),
                   Row(
                     children: [
-                      Icon(Icons.code_rounded, color: accent, size: 18),
+                      ClipRRect(
+                        borderRadius: BorderRadius.circular(4),
+                        child: Image.asset('assets/twist_logo.png', height: 22, fit: BoxFit.contain),
+                      ),
                       const SizedBox(width: 8),
                       const Text('Developer: ', style: TextStyle(color: Colors.white54, fontSize: 12)),
                       Text('Made by Tw1sT', style: TextStyle(color: accent, fontWeight: FontWeight.bold, fontSize: 12)),

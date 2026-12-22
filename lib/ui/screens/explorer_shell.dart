@@ -76,6 +76,24 @@ class _ExplorerShellState extends State<ExplorerShell> {
 
   void _handleWidgetLaunchTarget(String target) {
     if (!mounted) return;
+    if (target.startsWith('open_file:')) {
+      final path = target.substring('open_file:'.length).trim();
+      if (path.isEmpty) return;
+      try {
+        final type = FileSystemEntity.typeSync(path);
+        if (type == FileSystemEntityType.directory) {
+          widget.state.addTab(path);
+        } else if (type == FileSystemEntityType.file) {
+          final entry = FileEntry.fromEntity(File(path));
+          _openEntry(entry);
+        } else {
+          _toast('Cannot open file: ${p.basename(path)}');
+        }
+      } catch (_) {
+        _toast('Unable to open external file');
+      }
+      return;
+    }
     switch (target) {
       case 'vision':
         _openVision();
