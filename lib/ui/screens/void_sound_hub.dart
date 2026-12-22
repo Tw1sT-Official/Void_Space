@@ -6,6 +6,7 @@ import 'package:permission_handler/permission_handler.dart';
 import '../../engine/void_state.dart';
 import '../../models/void_models.dart';
 import '../../services/native_bridge.dart';
+import '../widgets/media_folder_picker.dart';
 import '../widgets/void_subsystem_shell.dart';
 import 'audio_player_screen.dart';
 
@@ -284,6 +285,14 @@ class _VoidSoundHubState extends State<VoidSoundHub> with SingleTickerProviderSt
               PopupMenuItem(value: 'size', child: Text('Sort: Size ${_sort == SortField.size ? (_asc ? "↑" : "↓") : ""}', style: const TextStyle(color: Colors.white))),
             ],
           ),
+          IconButton(
+            icon: const Icon(Icons.create_new_folder_outlined),
+            tooltip: 'Add / Manage Folders (SD Card)',
+            onPressed: () async {
+              final changed = await showMediaFolderManagerSheet(context, widget.state, isVideo: false);
+              if (changed) _loadFast(force: true);
+            },
+          ),
           IconButton(icon: const Icon(Icons.refresh_rounded), onPressed: () => _loadFast(force: true)),
         ],
         bottom: _selectedFolder == null
@@ -310,11 +319,18 @@ class _VoidSoundHubState extends State<VoidSoundHub> with SingleTickerProviderSt
                     : TabBarView(
                         controller: _tabCtrl,
                         children: [
-                          _buildTrackList(filtered, accent),
-                          _buildFolderList(filtered, accent),
-                          favs.isEmpty
-                              ? const Center(child: Text('No favorite tracks yet. Tap ♥ on any song.', style: TextStyle(color: Colors.white54)))
-                              : _buildTrackList(favs, accent),
+                          RefreshIndicator(color: accent, onRefresh: () => _loadFast(force: true), child: _buildTrackList(filtered, accent)),
+                          RefreshIndicator(color: accent, onRefresh: () => _loadFast(force: true), child: _buildFolderList(filtered, accent)),
+                          RefreshIndicator(
+                            color: accent,
+                            onRefresh: () => _loadFast(force: true),
+                            child: favs.isEmpty
+                                ? ListView(
+                                    physics: const AlwaysScrollableScrollPhysics(),
+                                    children: const [SizedBox(height: 180), Center(child: Text('No favorite tracks yet. Tap ♥ on any song.', style: TextStyle(color: Colors.white54)))],
+                                  )
+                                : _buildTrackList(favs, accent),
+                          ),
                         ],
                       ),
           ),

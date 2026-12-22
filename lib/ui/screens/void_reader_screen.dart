@@ -114,8 +114,12 @@ class _VoidReaderHubState extends State<VoidReaderHub> {
                     ],
                   ),
                 )
-              : ListView.separated(
-                  padding: const EdgeInsets.fromLTRB(12, 12, 12, 84),
+              : RefreshIndicator(
+                  color: accent,
+                  onRefresh: _scanPdfs,
+                  child: ListView.separated(
+                    physics: const AlwaysScrollableScrollPhysics(),
+                    padding: const EdgeInsets.fromLTRB(12, 12, 12, 84),
                   itemCount: books.length,
                   separatorBuilder: (_, __) => const SizedBox(height: 8),
                   itemBuilder: (_, idx) {
@@ -170,6 +174,7 @@ class _VoidReaderHubState extends State<VoidReaderHub> {
                       ),
                     );
                   },
+                  ),
                 ),
       floatingActionButton: hasLast
           ? FloatingActionButton.extended(
@@ -265,11 +270,76 @@ class _VoidPdfViewerScreenState extends State<VoidPdfViewerScreen> {
     if (mounted) setState(() => _ttsActive = ok);
   }
 
-  void _cycleTheme() {
-    setState(() {
-      _readingTheme = _readingTheme == 'dark' ? 'sepia' : (_readingTheme == 'sepia' ? 'light' : 'dark');
-    });
+  void _setTheme(String mode) {
+    setState(() => _readingTheme = mode);
     _renderCurrent();
+  }
+
+  void _showReaderMenu(Color accent) {
+    showModalBottomSheet(
+      context: context,
+      backgroundColor: const Color(0xFF101018),
+      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(18))),
+      builder: (ctx) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 14, 16, 6),
+              child: Row(
+                children: [
+                  Icon(Icons.auto_stories_rounded, color: accent, size: 19),
+                  const SizedBox(width: 8),
+                  Text('READER OPTIONS', style: TextStyle(color: accent, fontWeight: FontWeight.w900, fontSize: 13, letterSpacing: 1.2)),
+                ],
+              ),
+            ),
+            const Divider(color: Colors.white12),
+            ListTile(
+              dense: true,
+              leading: Icon(_ttsActive ? Icons.stop_circle_rounded : Icons.record_voice_over_rounded, color: _ttsActive ? accent : Colors.white70),
+              title: Text(_ttsActive ? 'Stop Voice Reader (TTS)' : 'Start Voice Reader (TTS)', style: const TextStyle(color: Colors.white, fontSize: 13)),
+              subtitle: Text('Speed: ${_ttsSpeed.toStringAsFixed(1)}x', style: const TextStyle(color: Colors.white38, fontSize: 11)),
+              onTap: () {
+                Navigator.pop(ctx);
+                _toggleTts();
+              },
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 8, 16, 14),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text('SCREEN READING MODE', style: TextStyle(color: Colors.white54, fontSize: 10, fontWeight: FontWeight.w900, letterSpacing: 1.1)),
+                  const SizedBox(height: 8),
+                  Wrap(
+                    spacing: 8,
+                    children: [
+                      ('dark', 'Dark'),
+                      ('sepia', 'Sepia'),
+                      ('light', 'Light'),
+                    ].map((pair) {
+                      final sel = _readingTheme == pair.$1;
+                      return ChoiceChip(
+                        selected: sel,
+                        selectedColor: accent,
+                        backgroundColor: const Color(0xFF171724),
+                        label: Text(pair.$2, style: TextStyle(color: sel ? Colors.white : Colors.white70, fontSize: 12, fontWeight: FontWeight.bold)),
+                        onSelected: (_) {
+                          Navigator.pop(ctx);
+                          _setTheme(pair.$1);
+                        },
+                      );
+                    }).toList(),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
   }
 
   @override
@@ -292,14 +362,9 @@ class _VoidPdfViewerScreenState extends State<VoidPdfViewerScreen> {
         ),
         actions: [
           IconButton(
-            icon: Icon(_ttsActive ? Icons.stop_circle_rounded : Icons.record_voice_over_rounded, color: _ttsActive ? accent : Colors.white),
-            tooltip: 'TTS Auto-Reader',
-            onPressed: _toggleTts,
-          ),
-          IconButton(
-            icon: const Icon(Icons.contrast_rounded),
-            tooltip: 'Reading Theme (Dark/Sepia/Light)',
-            onPressed: _cycleTheme,
+            icon: Icon(Icons.more_vert_rounded, color: _ttsActive ? accent : Colors.white),
+            tooltip: 'Reader Menu (TTS & Screen Modes)',
+            onPressed: () => _showReaderMenu(accent),
           ),
         ],
       ),

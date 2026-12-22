@@ -680,11 +680,18 @@ class _FileCollectionScreenState extends State<FileCollectionScreen> {
           Expanded(
             child: _loading
                 ? Center(child: CircularProgressIndicator(color: accent))
-                : visible.isEmpty
-                    ? const Center(child: Text('No matching files found.', style: TextStyle(color: Colors.white54)))
-                    : _gridMode
-                        ? GridView.builder(
-                            padding: const EdgeInsets.all(10),
+                : RefreshIndicator(
+                    color: accent,
+                    onRefresh: _load,
+                    child: visible.isEmpty
+                        ? ListView(
+                            physics: const AlwaysScrollableScrollPhysics(),
+                            children: const [SizedBox(height: 180), Center(child: Text('No matching files found. Pull down to refresh.', style: TextStyle(color: Colors.white54)))],
+                          )
+                        : _gridMode
+                            ? GridView.builder(
+                                physics: const AlwaysScrollableScrollPhysics(),
+                                padding: const EdgeInsets.all(10),
                             gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(crossAxisCount: 3, crossAxisSpacing: 8, mainAxisSpacing: 8, childAspectRatio: 0.88),
                             itemCount: visible.length,
                             itemBuilder: (_, idx) {
@@ -720,6 +727,7 @@ class _FileCollectionScreenState extends State<FileCollectionScreen> {
                             },
                           )
                         : ListView.separated(
+                            physics: const AlwaysScrollableScrollPhysics(),
                             itemCount: visible.length,
                             separatorBuilder: (_, __) => const Divider(color: Colors.white10, height: 1),
                             itemBuilder: (_, idx) {
@@ -744,6 +752,7 @@ class _FileCollectionScreenState extends State<FileCollectionScreen> {
                               );
                             },
                           ),
+                  ),
           ),
         ],
       ),
@@ -1102,6 +1111,53 @@ class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObse
           ),
           const Divider(color: Colors.white12),
           Padding(
+            padding: const EdgeInsets.fromLTRB(16, 10, 16, 6),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text('HOME SCREEN SHORTCUTS (FOLDER-FRIENDLY)', style: TextStyle(color: accent, fontSize: 11, fontWeight: FontWeight.w900, letterSpacing: 1.2)),
+                const SizedBox(height: 4),
+                const Text(
+                  'Pin any subsystem as a real home screen app icon so you can group them inside folders (unlike widgets).',
+                  style: TextStyle(color: Colors.white54, fontSize: 11),
+                ),
+                const SizedBox(height: 10),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    ('vision', 'Void Vision', Icons.play_circle_fill_rounded),
+                    ('sound', 'Void Sound', Icons.music_note_rounded),
+                    ('reader', 'Void Reader', Icons.menu_book_rounded),
+                    ('transfer', 'Void Transfer', Icons.radar_rounded),
+                    ('editor', 'Void Editor', Icons.code_rounded),
+                  ].map((item) {
+                    return ActionChip(
+                      backgroundColor: const Color(0xFF14141F),
+                      side: BorderSide(color: accent.withOpacity(0.45)),
+                      avatar: Icon(item.$3, color: accent, size: 17),
+                      label: Text(item.$2, style: const TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.w600)),
+                      onPressed: () async {
+                        final ok = await NativeBridge.pinHomeShortcut(item.$1, item.$2);
+                        if (!mounted) return;
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(
+                            content: Text(
+                              ok
+                                  ? 'Pin request sent for ${item.$2}!'
+                                  : 'Your launcher does not support pinning shortcuts automatically.',
+                            ),
+                          ),
+                        );
+                      },
+                    );
+                  }).toList(),
+                ),
+              ],
+            ),
+          ),
+          const Divider(color: Colors.white12),
+          Padding(
             padding: const EdgeInsets.all(16),
             child: Container(
               padding: const EdgeInsets.all(16),
@@ -1120,7 +1176,7 @@ class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObse
                       Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Text('VOID SPACE v0.11', style: TextStyle(color: accent, fontWeight: FontWeight.w900, fontSize: 15, letterSpacing: 1.4)),
+                          Text('VOID SPACE v0.12', style: TextStyle(color: accent, fontWeight: FontWeight.w900, fontSize: 15, letterSpacing: 1.4)),
                           const Text('Offline All-in-One Utility Suite', style: TextStyle(color: Colors.white54, fontSize: 11)),
                         ],
                       ),

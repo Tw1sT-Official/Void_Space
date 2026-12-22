@@ -17,6 +17,7 @@ import android.location.LocationManager
 import android.media.AudioManager
 import android.media.MediaMetadataRetriever
 import android.media.MediaPlayer
+import android.media.audiofx.LoudnessEnhancer
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
@@ -46,6 +47,9 @@ import androidx.biometric.BiometricManager
 import androidx.biometric.BiometricPrompt
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
+import androidx.core.content.pm.ShortcutInfoCompat
+import androidx.core.content.pm.ShortcutManagerCompat
+import androidx.core.graphics.drawable.IconCompat
 import com.tom_roush.pdfbox.android.PDFBoxResourceLoader
 import com.tom_roush.pdfbox.pdmodel.PDDocument
 import com.tom_roush.pdfbox.text.PDFTextStripper
@@ -71,6 +75,7 @@ class MainActivity : FlutterFragmentActivity() {
     private var methodChannel: MethodChannel? = null
     private var pendingLaunchTarget: String? = null
     private var introPlayer: MediaPlayer? = null
+    private var videoLoudnessEnhancer: LoudnessEnhancer? = null
     @Volatile private var isVideoPlayingForPip = false
     private val thumbSemaphore = Semaphore(3)
 
@@ -151,6 +156,11 @@ class MainActivity : FlutterFragmentActivity() {
 
     override fun onDestroy() {
         stopIntroAudio()
+        try {
+            videoLoudnessEnhancer?.enabled = false
+            videoLoudnessEnhancer?.release()
+        } catch (_: Exception) {}
+        videoLoudnessEnhancer = null
         VoidAudioService.onFftListener = null
         releaseMulticastLock()
         stopLocalHotspot()
@@ -233,7 +243,7 @@ class MainActivity : FlutterFragmentActivity() {
                     ioScope.launch {
                         try {
                             val srcApk = File(applicationInfo.sourceDir)
-                            val outApk = File(cacheDir, "VoidSpace_v0.11.apk")
+                            val outApk = File(cacheDir, "VoidSpace_v0.12.apk")
                             srcApk.copyTo(outApk, overwrite = true)
                             withContext(Dispatchers.Main) {
                                 shareFilesExternal(listOf(outApk.absolutePath))
@@ -447,6 +457,30 @@ class MainActivity : FlutterFragmentActivity() {
                     stopIntroAudio()
                     result.success(true)
                 }
+                "setVideoAudioBoost" -> {
+                    val percent = (call.argument<Int>("boostPercent") ?: 100).coerceIn(100, 200)
+                    try {
+                        if (percent <= 100) {
+                            videoLoudnessEnhancer?.enabled = false
+                        } else {
+                            if (videoLoudnessEnhancer == null) {
+                                videoLoudnessEnhancer = LoudnessEnhancer(0)
+                            }
+                            val gainMb = (percent - 100) * 15 // up to +1500 mB (+15 dB)
+                            videoLoudnessEnhancer?.setTargetGain(gainMb)
+                            videoLoudnessEnhancer?.enabled = true
+                        }
+                        result.success(true)
+                    } catch (_: Exception) {
+                        result.success(false)
+                    }
+                }
+                "pinHomeShortcut" -> {
+                    val target = call.argument<String>("target") ?: ""
+                    val label = call.argument<String>("label") ?: "Void Space"
+                    val ok = pinSubsystemShortcut(target, label)
+                    result.success(ok)
+                }
                 "enterPip" -> {
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                         try {
@@ -637,6 +671,27 @@ class MainActivity : FlutterFragmentActivity() {
                         "queueSize" to VoidAudioService.upNextQueue.size,
                         "fft" to VoidAudioService.fftBands.toList()
                     ))
+                }
+                "audioGetEq" -> {
+                    result.success(mapOf(
+                        "enabled" to VoidAudioService.eqEnabled,
+                        "preset" to VoidAudioService.eqPreset,
+                        "bands" to VoidAudioService.eqBandsMb.toList(),
+                        "bassBoost" to VoidAudioService.bassBoostStrength,
+                        "virtualizer" to VoidAudioService.virtualizerStrength
+                    ))
+                }
+                "audioSetEq" -> {
+                    VoidAudioService.eqEnabled = call.argument<Boolean>("enabled") ?: false
+                    VoidAudioService.eqPreset = call.argument<String>("preset") ?: "Flat"
+                    val bandsList = call.argument<List<Int>>("bands")
+                    if (bandsList != null && bandsList.size >= 5) {
+                        VoidAudioService.eqBandsMb = IntArray(5) { bandsList[it] }
+                    }
+                    VoidAudioService.bassBoostStrength = (call.argument<Int>("bassBoost") ?: 0).coerceIn(0, 1000)
+                    VoidAudioService.virtualizerStrength = (call.argument<Int>("virtualizer") ?: 0).coerceIn(0, 1000)
+                    VoidAudioService.applyAudioEffects()
+                    result.success(true)
                 }
 
                 // --- PDF & TTS Engine (Void Reader / Mah Reader) ---
@@ -1174,6 +1229,34 @@ class MainActivity : FlutterFragmentActivity() {
                 }
             } catch (_: Exception) {}
             introPlayer = null
+        }
+    }
+
+    private fun pinSubsystemShortcut(target: String, label: String): Boolean {
+        return try {
+            if (!ShortcutManagerCompat.isRequestPinShortcutSupported(this)) return false
+            val iconRes = when (target) {
+                "vision" -> R.drawable.ic_widget_vision
+                "sound" -> R.drawable.ic_widget_sound
+                "reader" -> R.drawable.ic_widget_reader
+                "transfer" -> R.drawable.ic_widget_transfer
+                "editor" -> R.drawable.ic_widget_editor
+                else -> R.mipmap.ic_launcher
+            }
+            val launchIntent = Intent(this, MainActivity::class.java).apply {
+                action = Intent.ACTION_VIEW
+                putExtra("launch_target", target)
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
+            }
+            val info = ShortcutInfoCompat.Builder(this, "void_shortcut_$target")
+                .setShortLabel(label)
+                .setLongLabel(label)
+                .setIcon(IconCompat.createWithResource(this, iconRes))
+                .setIntent(launchIntent)
+                .build()
+            ShortcutManagerCompat.requestPinShortcut(this, info, null)
+        } catch (_: Exception) {
+            false
         }
     }
 

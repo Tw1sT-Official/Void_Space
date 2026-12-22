@@ -4,6 +4,7 @@ import 'package:path/path.dart' as p;
 import '../../engine/void_state.dart';
 import '../../models/void_models.dart';
 import '../../services/native_bridge.dart';
+import '../widgets/media_folder_picker.dart';
 import '../widgets/void_subsystem_shell.dart';
 import 'mx_video_player_screen.dart';
 
@@ -185,6 +186,14 @@ class _VoidVisionHubState extends State<VoidVisionHub> with SingleTickerProvider
               PopupMenuItem(value: 'size', child: Text('Sort: Size ${_sort == SortField.size ? (_asc ? "↑" : "↓") : ""}', style: const TextStyle(color: Colors.white))),
             ],
           ),
+          IconButton(
+            icon: const Icon(Icons.create_new_folder_outlined),
+            tooltip: 'Add / Manage Folders (SD Card)',
+            onPressed: () async {
+              final changed = await showMediaFolderManagerSheet(context, widget.state, isVideo: true);
+              if (changed) _loadFast(force: true);
+            },
+          ),
           IconButton(icon: const Icon(Icons.refresh_rounded), onPressed: () => _loadFast(force: true)),
         ],
         bottom: _selectedFolder == null
@@ -230,31 +239,54 @@ class _VoidVisionHubState extends State<VoidVisionHub> with SingleTickerProvider
     }
     final dirs = map.keys.toList()..sort((a, b) => p.basename(a).toLowerCase().compareTo(p.basename(b).toLowerCase()));
     if (dirs.isEmpty) {
-      return const Center(child: Text('No videos found.', style: TextStyle(color: Colors.white54)));
+      return RefreshIndicator(
+        color: accent,
+        onRefresh: () => _loadFast(force: true),
+        child: ListView(
+          physics: const AlwaysScrollableScrollPhysics(),
+          children: const [SizedBox(height: 180), Center(child: Text('No videos found. Pull down to refresh or tap + Folder.', style: TextStyle(color: Colors.white54)))],
+        ),
+      );
     }
-    return ListView.separated(
-      padding: const EdgeInsets.only(bottom: 84),
-      itemCount: dirs.length,
-      separatorBuilder: (_, __) => const Divider(color: Colors.white10, height: 1),
-      itemBuilder: (_, idx) {
-        final dir = dirs[idx];
-        return ListTile(
-          leading: Icon(Icons.folder_rounded, color: accent, size: 32),
-          title: Text(p.basename(dir), style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 14)),
-          subtitle: Text('${map[dir]!.length} video(s)', style: const TextStyle(color: Colors.white54, fontSize: 11)),
-          trailing: const Icon(Icons.chevron_right_rounded, color: Colors.white38),
-          onTap: () => setState(() => _selectedFolder = dir),
-        );
-      },
+    return RefreshIndicator(
+      color: accent,
+      onRefresh: () => _loadFast(force: true),
+      child: ListView.separated(
+        physics: const AlwaysScrollableScrollPhysics(),
+        padding: const EdgeInsets.only(bottom: 84),
+        itemCount: dirs.length,
+        separatorBuilder: (_, __) => const Divider(color: Colors.white10, height: 1),
+        itemBuilder: (_, idx) {
+          final dir = dirs[idx];
+          return ListTile(
+            leading: Icon(Icons.folder_rounded, color: accent, size: 32),
+            title: Text(p.basename(dir), style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 14)),
+            subtitle: Text('${map[dir]!.length} video(s)', style: const TextStyle(color: Colors.white54, fontSize: 11)),
+            trailing: const Icon(Icons.chevron_right_rounded, color: Colors.white38),
+            onTap: () => setState(() => _selectedFolder = dir),
+          );
+        },
+      ),
     );
   }
 
   Widget _buildVideoGrid(List<FileEntry> list, Color accent) {
     if (list.isEmpty) {
-      return const Center(child: Text('No videos found.', style: TextStyle(color: Colors.white54)));
+      return RefreshIndicator(
+        color: accent,
+        onRefresh: () => _loadFast(force: true),
+        child: ListView(
+          physics: const AlwaysScrollableScrollPhysics(),
+          children: const [SizedBox(height: 180), Center(child: Text('No videos found. Pull down to refresh or tap + Folder.', style: TextStyle(color: Colors.white54)))],
+        ),
+      );
     }
-    return GridView.builder(
-      padding: const EdgeInsets.fromLTRB(10, 10, 10, 84),
+    return RefreshIndicator(
+      color: accent,
+      onRefresh: () => _loadFast(force: true),
+      child: GridView.builder(
+        physics: const AlwaysScrollableScrollPhysics(),
+        padding: const EdgeInsets.fromLTRB(10, 10, 10, 84),
       gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
         crossAxisCount: 2,
         crossAxisSpacing: 10,
@@ -307,6 +339,7 @@ class _VoidVisionHubState extends State<VoidVisionHub> with SingleTickerProvider
           ),
         );
       },
+      ),
     );
   }
 }

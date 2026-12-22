@@ -6,7 +6,9 @@ import 'package:flutter/services.dart';
 import 'package:path/path.dart' as p;
 import 'package:permission_handler/permission_handler.dart';
 import '../../engine/void_state.dart';
+import '../../models/void_models.dart';
 import '../../services/native_bridge.dart';
+import '../widgets/media_folder_picker.dart';
 
 class AudioPlayerScreen extends StatefulWidget {
   final VoidState? state;
@@ -44,6 +46,23 @@ class _AudioPlayerScreenState extends State<AudioPlayerScreen> with SingleTicker
   Timer? _sleepTimer;
   int _sleepRemainingSec = 0;
 
+  // Real Native Audio FX State
+  bool _eqEnabled = false;
+  String _eqPreset = 'Flat';
+  List<int> _eqBands = [0, 0, 0, 0, 0]; // 60Hz, 230Hz, 910Hz, 3.6kHz, 14kHz (-1500..1500 mB)
+  int _bassBoost = 0; // 0..1000
+  int _virtualizer = 0; // 0..1000
+
+  static const Map<String, List<int>> _eqPresets = {
+    'Flat': [0, 0, 0, 0, 0],
+    'Bass Boost': [900, 650, 100, 0, 150],
+    'Rock': [600, 250, -150, 350, 700],
+    'Pop': [-150, 350, 550, 300, -100],
+    'Jazz': [350, 150, -150, 250, 450],
+    'Vocal': [-300, 150, 650, 550, 150],
+    'Electronic': [750, 300, -100, 450, 800],
+  };
+
   // 32 slim audio-reactive bands + peak caps
   final List<double> _fftBands = List<double>.filled(32, 0.04);
   final List<double> _peaks = List<double>.filled(32, 0.04);
@@ -59,12 +78,11 @@ class _AudioPlayerScreenState extends State<AudioPlayerScreen> with SingleTicker
     _currentPath = widget.playlist[widget.initialIndex.clamp(0, widget.playlist.length - 1)];
 
     _initAudio();
-    // Lightweight 500ms position/track sync; live FFT comes over EventChannel stream!
+    _loadEqState();
     _statusTimer = Timer.periodic(const Duration(milliseconds: 500), (_) => _syncStatus());
     _fftSub = NativeBridge.fftStream.listen((bands) {
       if (!mounted || bands.length != 32) return;
       for (int i = 0; i < 32; i++) {
-        // Smooth decay for silky slim equalizer bars
         final smoothed = max(bands[i], _fftBands[i] * 0.72);
         _fftBands[i] = smoothed;
         if (smoothed >= _peaks[i]) {
@@ -77,6 +95,29 @@ class _AudioPlayerScreenState extends State<AudioPlayerScreen> with SingleTicker
         setState(() {});
       }
     });
+  }
+
+  Future<void> _loadEqState() async {
+    final m = await NativeBridge.audioGetEq();
+    if (!mounted || m.isEmpty) return;
+    setState(() {
+      _eqEnabled = (m['enabled'] as bool?) ?? false;
+      _eqPreset = (m['preset'] as String?) ?? 'Flat';
+      final b = (m['bands'] as List?)?.map((e) => (e as num).toInt()).toList();
+      if (b != null && b.length >= 5) _eqBands = b.sublist(0, 5);
+      _bassBoost = (m['bassBoost'] as num?)?.toInt() ?? 0;
+      _virtualizer = (m['virtualizer'] as num?)?.toInt() ?? 0;
+    });
+  }
+
+  Future<void> _pushEq() async {
+    await NativeBridge.audioSetEq(
+      enabled: _eqEnabled,
+      preset: _eqPreset,
+      bands: _eqBands,
+      bassBoost: _bassBoost,
+      virtualizer: _virtualizer,
+    );
   }
 
   Future<void> _initAudio() async {
@@ -127,6 +168,11 @@ class _AudioPlayerScreenState extends State<AudioPlayerScreen> with SingleTicker
     super.dispose();
   }
 
+  void _setVisMode(int mode) {
+    setState(() => _visMode = mode.clamp(0, 4));
+    widget.state?.setAudioVisualizerMode(_visMode);
+  }
+
   void _setSleepTimer(int minutes) {
     _sleepTimer?.cancel();
     if (minutes <= 0) {
@@ -150,6 +196,443 @@ class _AudioPlayerScreenState extends State<AudioPlayerScreen> with SingleTicker
         setState(() => _sleepRemainingSec--);
       }
     });
+  }
+
+  void _showMoreMenu() {
+    final accent = widget.accentColor;
+    final isFav = widget.state?.favoriteAudioPaths.contains(_currentPath) ?? false;
+    final visNames = ['Equalizer Bars', 'Vinyl Disc', 'Pulse Ring', 'Album Art', 'Lyrics'];
+
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: const Color(0xFF101018),
+      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(18))),
+      builder: (ctx) => SafeArea(
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 14, 16, 6),
+                child: Row(
+                  children: [
+                    Icon(Icons.music_note_rounded, color: accent, size: 19),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        p.basenameWithoutExtension(_currentPath),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(color: accent, fontWeight: FontWeight.w900, fontSize: 13, letterSpacing: 1.0),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const Divider(color: Colors.white12),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text('VISUALIZER STYLE', style: TextStyle(color: Colors.white54, fontSize: 10, fontWeight: FontWeight.w900, letterSpacing: 1.1)),
+                    const SizedBox(height: 8),
+                    Wrap(
+                      spacing: 6,
+                      runSpacing: 6,
+                      children: List.generate(5, (i) {
+                        final sel = _visMode == i;
+                        return ChoiceChip(
+                          selected: sel,
+                          selectedColor: accent,
+                          backgroundColor: const Color(0xFF171724),
+                          label: Text(visNames[i], style: TextStyle(color: sel ? Colors.white : Colors.white70, fontSize: 11, fontWeight: FontWeight.bold)),
+                          onSelected: (_) {
+                            Navigator.pop(ctx);
+                            _setVisMode(i);
+                          },
+                        );
+                      }),
+                    ),
+                  ],
+                ),
+              ),
+              const Divider(color: Colors.white10),
+              ListTile(
+                dense: true,
+                leading: Icon(Icons.equalizer_rounded, color: _eqEnabled ? accent : Colors.white70),
+                title: const Text('Equalizer & Audio FX', style: TextStyle(color: Colors.white, fontSize: 13)),
+                subtitle: Text(_eqEnabled ? 'Active • $_eqPreset' : 'Off (Tap to tune Bass / 5-Band EQ)', style: TextStyle(color: _eqEnabled ? accent : Colors.white38, fontSize: 11)),
+                onTap: () {
+                  Navigator.pop(ctx);
+                  _showEqualizerSheet();
+                },
+              ),
+              ListTile(
+                dense: true,
+                leading: Icon(isFav ? Icons.favorite_rounded : Icons.favorite_border_rounded, color: isFav ? accent : Colors.white70),
+                title: Text(isFav ? 'Remove from Favorites' : 'Add to Favorites', style: const TextStyle(color: Colors.white, fontSize: 13)),
+                onTap: () {
+                  Navigator.pop(ctx);
+                  widget.state?.toggleFavoriteAudio(_currentPath);
+                  setState(() {});
+                },
+              ),
+              ListTile(
+                dense: true,
+                leading: const Icon(Icons.lyrics_rounded, color: Colors.white70),
+                title: const Text('Lyrics Manager', style: TextStyle(color: Colors.white, fontSize: 13)),
+                onTap: () {
+                  Navigator.pop(ctx);
+                  _openLyricsEditor();
+                },
+              ),
+              ListTile(
+                dense: true,
+                leading: Icon(Icons.bedtime_rounded, color: _sleepRemainingSec > 0 ? accent : Colors.white70),
+                title: const Text('Sleep Timer', style: TextStyle(color: Colors.white, fontSize: 13)),
+                subtitle: _sleepRemainingSec > 0
+                    ? Text('${(_sleepRemainingSec / 60).ceil()} min remaining', style: TextStyle(color: accent, fontSize: 11))
+                    : null,
+                onTap: () {
+                  Navigator.pop(ctx);
+                  _showSleepTimerDialog();
+                },
+              ),
+              ListTile(
+                dense: true,
+                leading: const Icon(Icons.image_rounded, color: Colors.white70),
+                title: const Text('Edit Album Art', style: TextStyle(color: Colors.white, fontSize: 13)),
+                onTap: () {
+                  Navigator.pop(ctx);
+                  _editAlbumArt();
+                },
+              ),
+              ListTile(
+                dense: true,
+                leading: const Icon(Icons.drive_file_rename_outline_rounded, color: Colors.white70),
+                title: const Text('Rename Track', style: TextStyle(color: Colors.white, fontSize: 13)),
+                onTap: () {
+                  Navigator.pop(ctx);
+                  _renameCurrentTrack();
+                },
+              ),
+              ListTile(
+                dense: true,
+                leading: const Icon(Icons.info_outline_rounded, color: Colors.white70),
+                title: const Text('Track Details', style: TextStyle(color: Colors.white, fontSize: 13)),
+                onTap: () {
+                  Navigator.pop(ctx);
+                  _showTrackDetails();
+                },
+              ),
+              const Divider(color: Colors.white10),
+              ListTile(
+                dense: true,
+                leading: const Icon(Icons.stop_circle_outlined, color: Colors.redAccent),
+                title: const Text('Stop Playback', style: TextStyle(color: Colors.redAccent, fontSize: 13, fontWeight: FontWeight.bold)),
+                onTap: () async {
+                  Navigator.pop(ctx);
+                  await NativeBridge.audioStop();
+                  if (mounted) Navigator.pop(context);
+                },
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  void _showEqualizerSheet() {
+    final accent = widget.accentColor;
+    const freqLabels = ['60Hz', '230Hz', '910Hz', '3.6kHz', '14kHz'];
+
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: const Color(0xFF101018),
+      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(18))),
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setModal) => SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Icon(Icons.equalizer_rounded, color: accent, size: 20),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text('EQUALIZER & AUDIO FX', style: TextStyle(color: accent, fontWeight: FontWeight.w900, fontSize: 13, letterSpacing: 1.2)),
+                      ),
+                      Switch(
+                        value: _eqEnabled,
+                        activeColor: accent,
+                        onChanged: (v) {
+                          setState(() => _eqEnabled = v);
+                          setModal(() {});
+                          _pushEq();
+                        },
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  Wrap(
+                    spacing: 6,
+                    runSpacing: 6,
+                    children: _eqPresets.keys.map((presetName) {
+                      final sel = _eqPreset == presetName;
+                      return ChoiceChip(
+                        selected: sel,
+                        selectedColor: accent,
+                        backgroundColor: const Color(0xFF171724),
+                        label: Text(presetName, style: TextStyle(color: sel ? Colors.white : Colors.white70, fontSize: 11, fontWeight: FontWeight.bold)),
+                        onSelected: (_) {
+                          setState(() {
+                            _eqEnabled = true;
+                            _eqPreset = presetName;
+                            _eqBands = List<int>.from(_eqPresets[presetName]!);
+                          });
+                          setModal(() {});
+                          _pushEq();
+                        },
+                      );
+                    }).toList(),
+                  ),
+                  const SizedBox(height: 12),
+                  for (int i = 0; i < 5; i++)
+                    Row(
+                      children: [
+                        SizedBox(width: 46, child: Text(freqLabels[i], style: const TextStyle(color: Colors.white60, fontSize: 11))),
+                        Expanded(
+                          child: Slider(
+                            value: _eqBands[i].toDouble().clamp(-1500, 1500),
+                            min: -1500,
+                            max: 1500,
+                            activeColor: _eqEnabled ? accent : Colors.white24,
+                            inactiveColor: Colors.white12,
+                            onChanged: (v) {
+                              setState(() {
+                                _eqEnabled = true;
+                                _eqPreset = 'Custom';
+                                _eqBands[i] = v.round();
+                              });
+                              setModal(() {});
+                              _pushEq();
+                            },
+                          ),
+                        ),
+                        SizedBox(
+                          width: 44,
+                          child: Text(
+                            '${(_eqBands[i] / 100).toStringAsFixed(1)}dB',
+                            textAlign: TextAlign.right,
+                            style: const TextStyle(color: Colors.white70, fontSize: 10),
+                          ),
+                        ),
+                      ],
+                    ),
+                  const Divider(color: Colors.white12, height: 16),
+                  Row(
+                    children: [
+                      const SizedBox(width: 78, child: Text('Bass Boost', style: TextStyle(color: Colors.white70, fontSize: 12, fontWeight: FontWeight.bold))),
+                      Expanded(
+                        child: Slider(
+                          value: _bassBoost.toDouble(),
+                          min: 0,
+                          max: 1000,
+                          activeColor: _eqEnabled ? accent : Colors.white24,
+                          onChanged: (v) {
+                            setState(() {
+                              _eqEnabled = true;
+                              _bassBoost = v.round();
+                            });
+                            setModal(() {});
+                            _pushEq();
+                          },
+                        ),
+                      ),
+                      SizedBox(width: 38, child: Text('${(_bassBoost / 10).round()}%', textAlign: TextAlign.right, style: const TextStyle(color: Colors.white70, fontSize: 11))),
+                    ],
+                  ),
+                  Row(
+                    children: [
+                      const SizedBox(width: 78, child: Text('3D Surround', style: TextStyle(color: Colors.white70, fontSize: 12, fontWeight: FontWeight.bold))),
+                      Expanded(
+                        child: Slider(
+                          value: _virtualizer.toDouble(),
+                          min: 0,
+                          max: 1000,
+                          activeColor: _eqEnabled ? accent : Colors.white24,
+                          onChanged: (v) {
+                            setState(() {
+                              _eqEnabled = true;
+                              _virtualizer = v.round();
+                            });
+                            setModal(() {});
+                            _pushEq();
+                          },
+                        ),
+                      ),
+                      SizedBox(width: 38, child: Text('${(_virtualizer / 10).round()}%', textAlign: TextAlign.right, style: const TextStyle(color: Colors.white70, fontSize: 11))),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _editAlbumArt() async {
+    final s = widget.state;
+    if (s == null || _currentPath.isEmpty) return;
+    final existing = s.getAlbumArt(_currentPath);
+    if (existing != null) {
+      final action = await showDialog<String>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          backgroundColor: const Color(0xFF101018),
+          title: Text('ALBUM ART', style: TextStyle(color: widget.accentColor, fontWeight: FontWeight.w900, fontSize: 14)),
+          content: const Text('Choose a new image or reset to default cover art?', style: TextStyle(color: Colors.white70, fontSize: 13)),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx, 'clear'), child: const Text('RESET', style: TextStyle(color: Colors.redAccent))),
+            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('CANCEL', style: TextStyle(color: Colors.white54))),
+            ElevatedButton(
+              style: ElevatedButton.styleFrom(backgroundColor: widget.accentColor, foregroundColor: Colors.white),
+              onPressed: () => Navigator.pop(ctx, 'pick'),
+              child: const Text('CHANGE'),
+            ),
+          ],
+        ),
+      );
+      if (action == 'clear') {
+        s.setAlbumArt(_currentPath, null);
+        if (mounted) setState(() {});
+        return;
+      }
+      if (action != 'pick') return;
+    }
+
+    if (!mounted) return;
+    final img = await showImageFilePickerDialog(context, s);
+    if (img != null && mounted) {
+      s.setAlbumArt(_currentPath, img);
+      setState(() => _visMode = 3);
+      s.setAudioVisualizerMode(3);
+    }
+  }
+
+  Future<void> _renameCurrentTrack() async {
+    if (_currentPath.isEmpty || !File(_currentPath).existsSync()) return;
+    final accent = widget.accentColor;
+    final ext = p.extension(_currentPath);
+    final ctrl = TextEditingController(text: p.basenameWithoutExtension(_currentPath));
+
+    final newName = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: const Color(0xFF101018),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16), side: BorderSide(color: accent.withOpacity(0.5))),
+        title: Text('RENAME TRACK', style: TextStyle(color: accent, fontWeight: FontWeight.w900, fontSize: 14)),
+        content: TextField(
+          controller: ctrl,
+          autofocus: true,
+          style: const TextStyle(color: Colors.white),
+          decoration: InputDecoration(
+            suffixText: ext,
+            suffixStyle: const TextStyle(color: Colors.white54),
+            filled: true,
+            fillColor: const Color(0xFF08080D),
+            border: OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: BorderSide.none),
+          ),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('CANCEL', style: TextStyle(color: Colors.white54))),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(backgroundColor: accent, foregroundColor: Colors.white),
+            onPressed: () => Navigator.pop(ctx, ctrl.text.trim()),
+            child: const Text('RENAME'),
+          ),
+        ],
+      ),
+    );
+
+    if (newName == null || newName.isEmpty) return;
+    final newPath = p.join(p.dirname(_currentPath), '$newName$ext');
+    try {
+      await File(_currentPath).rename(newPath);
+      final oldArt = widget.state?.getAlbumArt(_currentPath);
+      if (oldArt != null) {
+        widget.state?.setAlbumArt(newPath, oldArt);
+        widget.state?.setAlbumArt(_currentPath, null);
+      }
+      final oldLyrics = widget.state?.getLyrics(_currentPath) ?? '';
+      if (oldLyrics.isNotEmpty) {
+        widget.state?.saveLyrics(newPath, oldLyrics);
+      }
+      setState(() => _currentPath = newPath);
+      widget.state?.getAudioFast(forceRefresh: true);
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Renamed to ${p.basename(newPath)}')));
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Rename failed: $e')));
+      }
+    }
+  }
+
+  void _showTrackDetails() {
+    if (_currentPath.isEmpty) return;
+    final accent = widget.accentColor;
+    final f = File(_currentPath);
+    final stat = f.existsSync() ? f.statSync() : null;
+
+    showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: const Color(0xFF101018),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16), side: BorderSide(color: accent.withOpacity(0.5))),
+        title: Text('TRACK DETAILS', style: TextStyle(color: accent, fontWeight: FontWeight.w900, fontSize: 14)),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            _detailRow('Name', p.basename(_currentPath)),
+            _detailRow('Format', p.extension(_currentPath).replaceFirst('.', '').toUpperCase()),
+            _detailRow('Duration', _fmt(_durMs)),
+            if (stat != null) _detailRow('Size', formatBytes(stat.size)),
+            if (stat != null) _detailRow('Modified', stat.modified.toLocal().toString().split('.').first),
+            _detailRow('Folder', p.dirname(_currentPath)),
+          ],
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: Text('CLOSE', style: TextStyle(color: accent, fontWeight: FontWeight.bold))),
+        ],
+      ),
+    );
+  }
+
+  Widget _detailRow(String k, String v) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(k.toUpperCase(), style: const TextStyle(color: Colors.white38, fontSize: 10, fontWeight: FontWeight.bold)),
+          const SizedBox(height: 2),
+          SelectableText(v, style: const TextStyle(color: Colors.white, fontSize: 12)),
+        ],
+      ),
+    );
   }
 
   void _showSleepTimerDialog() {
@@ -186,11 +669,6 @@ class _AudioPlayerScreenState extends State<AudioPlayerScreen> with SingleTicker
         ),
       ),
     );
-  }
-
-  void _setVisMode(int mode) {
-    setState(() => _visMode = mode.clamp(0, 4));
-    widget.state?.setAudioVisualizerMode(_visMode);
   }
 
   Future<void> _openLyricsEditor() async {
@@ -275,7 +753,6 @@ class _AudioPlayerScreenState extends State<AudioPlayerScreen> with SingleTicker
   @override
   Widget build(BuildContext context) {
     final accent = widget.accentColor;
-    final isFav = widget.state?.favoriteAudioPaths.contains(_currentPath) ?? false;
 
     return Scaffold(
       backgroundColor: const Color(0xFF08080D),
@@ -284,50 +761,30 @@ class _AudioPlayerScreenState extends State<AudioPlayerScreen> with SingleTicker
         foregroundColor: Colors.white,
         title: Text('VOID SOUND', style: TextStyle(color: accent, fontSize: 15, fontWeight: FontWeight.w900, letterSpacing: 1.5)),
         actions: [
+          if (_sleepRemainingSec > 0)
+            Padding(
+              padding: const EdgeInsets.only(right: 4),
+              child: Center(
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+                  decoration: BoxDecoration(color: accent.withOpacity(0.18), borderRadius: BorderRadius.circular(8)),
+                  child: Text('${(_sleepRemainingSec / 60).ceil()}m', style: TextStyle(color: accent, fontSize: 11, fontWeight: FontWeight.bold)),
+                ),
+              ),
+            ),
           IconButton(
-            icon: Icon(isFav ? Icons.favorite_rounded : Icons.favorite_border_rounded, color: isFav ? accent : Colors.white70),
-            onPressed: () {
-              widget.state?.toggleFavoriteAudio(_currentPath);
-              setState(() {});
-            },
-          ),
-          IconButton(
-            icon: const Icon(Icons.stop_circle_outlined, color: Colors.redAccent),
-            tooltip: 'Stop Playback',
-            onPressed: () async {
-              await NativeBridge.audioStop();
-              if (mounted) Navigator.pop(context);
-            },
+            icon: const Icon(Icons.more_vert_rounded, color: Colors.white),
+            tooltip: 'Player Menu',
+            onPressed: _showMoreMenu,
           ),
         ],
       ),
       body: SafeArea(
         child: Padding(
-          padding: const EdgeInsets.fromLTRB(20, 4, 20, 14),
+          padding: const EdgeInsets.fromLTRB(20, 8, 20, 14),
           child: Column(
             children: [
-              // Clean Icon-Only 5-Mode Visual Switcher
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
-                decoration: BoxDecoration(
-                  color: const Color(0xFF11111A),
-                  borderRadius: BorderRadius.circular(14),
-                  border: Border.all(color: Colors.white10),
-                ),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    _modeIcon(0, Icons.graphic_eq_rounded, accent),
-                    _modeIcon(1, Icons.album_rounded, accent),
-                    _modeIcon(2, Icons.blur_circular_rounded, accent),
-                    _modeIcon(3, Icons.music_note_rounded, accent),
-                    _modeIcon(4, Icons.lyrics_rounded, accent),
-                  ],
-                ),
-              ),
-              const SizedBox(height: 14),
-
-              // Main Center Stage (Expands to fill middle space!)
+              // Main Center Stage
               Expanded(
                 child: Center(
                   child: _visMode == 4
@@ -341,7 +798,6 @@ class _AudioPlayerScreenState extends State<AudioPlayerScreen> with SingleTicker
 
               const SizedBox(height: 12),
 
-              // Track Title + Bottom-Anchored Controls
               Text(
                 _currentPath.isNotEmpty ? p.basenameWithoutExtension(_currentPath) : 'Void Sound',
                 textAlign: TextAlign.center,
@@ -414,39 +870,12 @@ class _AudioPlayerScreenState extends State<AudioPlayerScreen> with SingleTicker
                       NativeBridge.audioSetModes(loop: _loop, shuffle: _shuffle);
                     },
                   ),
-                  InkWell(
-                    onTap: _showSleepTimerDialog,
-                    borderRadius: BorderRadius.circular(10),
-                    child: Padding(
-                      padding: const EdgeInsets.all(6),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Icon(Icons.bedtime_rounded, color: _sleepRemainingSec > 0 ? accent : Colors.white54, size: 20),
-                          if (_sleepRemainingSec > 0) ...[
-                            const SizedBox(width: 3),
-                            Text('${(_sleepRemainingSec / 60).ceil()}m', style: TextStyle(color: accent, fontSize: 11, fontWeight: FontWeight.bold)),
-                          ],
-                        ],
-                      ),
-                    ),
-                  ),
                 ],
               ),
             ],
           ),
         ),
       ),
-    );
-  }
-
-  Widget _modeIcon(int mode, IconData icon, Color accent) {
-    final active = _visMode == mode;
-    return IconButton(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-      constraints: const BoxConstraints(),
-      icon: Icon(icon, color: active ? accent : Colors.white38, size: 20),
-      onPressed: () => _setVisMode(mode),
     );
   }
 
@@ -503,39 +932,52 @@ class _AudioPlayerScreenState extends State<AudioPlayerScreen> with SingleTicker
   }
 
   Widget _buildVisualizer(Color accent) {
+    final customArt = widget.state?.getAlbumArt(_currentPath);
     switch (_visMode) {
-      case 0: // 32 Slim, Crisp Audio-Reactive Equalizer Bars with Peak Caps
+      case 0:
         return SizedBox(
           width: double.infinity,
           height: 220,
           child: CustomPaint(painter: _SlimEqPainter(bands: _fftBands, peaks: _peaks, accent: accent)),
         );
-      case 1: // Visibly Rotating Vinyl Disc
+      case 1:
         return SizedBox(
-          width: 235,
-          height: 235,
+          width: 240,
+          height: 240,
           child: Transform.rotate(
             angle: _discAnim.value * 2 * pi,
-            child: CustomPaint(painter: _VinylDiscPainter(accent: accent)),
+            child: Stack(
+              alignment: Alignment.center,
+              children: [
+                SizedBox.expand(child: CustomPaint(painter: _VinylDiscPainter(accent: accent))),
+                if (customArt != null)
+                  ClipOval(
+                    child: Image.file(File(customArt), width: 78, height: 78, fit: BoxFit.cover),
+                  ),
+              ],
+            ),
           ),
         );
-      case 2: // Live Pulse Ring
+      case 2:
         final avgEnergy = _fftBands.reduce((a, b) => a + b) / _fftBands.length;
         return SizedBox(
-          width: 235,
-          height: 235,
+          width: 240,
+          height: 240,
           child: CustomPaint(painter: _LivePulsePainter(energy: _isPlaying ? avgEnergy : 0.08, accent: accent)),
         );
-      default: // Album Cover Art
+      default:
         return Container(
-          width: 230,
-          height: 230,
+          width: 240,
+          height: 240,
           decoration: BoxDecoration(
             borderRadius: BorderRadius.circular(22),
             gradient: LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight, colors: [const Color(0xFF161624), accent.withOpacity(0.45)]),
             border: Border.all(color: accent, width: 2),
           ),
-          child: const Center(child: Icon(Icons.music_note_rounded, color: Colors.white, size: 88)),
+          clipBehavior: Clip.antiAlias,
+          child: customArt != null
+              ? Image.file(File(customArt), fit: BoxFit.cover)
+              : const Center(child: Icon(Icons.music_note_rounded, color: Colors.white, size: 88)),
         );
     }
   }

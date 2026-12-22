@@ -1972,8 +1972,15 @@ class _ExplorerShellState extends State<ExplorerShell> {
 
   Widget _buildHomeDashboard(VoidState s, Color accent) {
     final sections = s.homeSectionOrder;
-    return ReorderableListView.builder(
-      padding: const EdgeInsets.fromLTRB(16, 12, 16, 80),
+    return RefreshIndicator(
+      color: accent,
+      onRefresh: () async {
+        await s.refreshStorageRoots();
+        s.refreshRecentItems();
+      },
+      child: ReorderableListView.builder(
+        physics: const AlwaysScrollableScrollPhysics(),
+        padding: const EdgeInsets.fromLTRB(16, 12, 16, 80),
       buildDefaultDragHandles: false,
       proxyDecorator: (child, index, animation) => Material(
         color: Colors.transparent,
@@ -2010,6 +2017,7 @@ class _ExplorerShellState extends State<ExplorerShell> {
           child: child,
         );
       },
+      ),
     );
   }
 
@@ -2107,29 +2115,57 @@ class _ExplorerShellState extends State<ExplorerShell> {
 
   Widget _buildFolderWorkspace(VoidState s, Color accent) {
     if (s.isLoadingDir) return Center(child: CircularProgressIndicator(color: accent));
-    if (s.dirError != null) return Center(child: Text(s.dirError!, style: const TextStyle(color: Colors.white60)));
-    if (s.currentEntries.isEmpty) return const Center(child: Text('Folder is empty.', style: TextStyle(color: Colors.white54)));
+    if (s.dirError != null) {
+      return RefreshIndicator(
+        color: accent,
+        onRefresh: s.refreshCurrentTab,
+        child: ListView(
+          physics: const AlwaysScrollableScrollPhysics(),
+          children: [const SizedBox(height: 180), Center(child: Text(s.dirError!, style: const TextStyle(color: Colors.white60)))],
+        ),
+      );
+    }
+    if (s.currentEntries.isEmpty) {
+      return RefreshIndicator(
+        color: accent,
+        onRefresh: s.refreshCurrentTab,
+        child: ListView(
+          physics: const AlwaysScrollableScrollPhysics(),
+          children: const [SizedBox(height: 180), Center(child: Text('Folder is empty. Pull down to refresh.', style: TextStyle(color: Colors.white54)))],
+        ),
+      );
+    }
 
     if (s.viewMode == ViewMode.grid) {
-      return GridView.builder(
-        padding: const EdgeInsets.fromLTRB(10, 10, 10, 76),
-        gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-          crossAxisCount: s.gridColumns,
-          crossAxisSpacing: 8,
-          mainAxisSpacing: 8,
-          childAspectRatio: 0.92,
+      return RefreshIndicator(
+        color: accent,
+        onRefresh: s.refreshCurrentTab,
+        child: GridView.builder(
+          physics: const AlwaysScrollableScrollPhysics(),
+          padding: const EdgeInsets.fromLTRB(10, 10, 10, 76),
+          gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+            crossAxisCount: s.gridColumns,
+            crossAxisSpacing: 8,
+            mainAxisSpacing: 8,
+            childAspectRatio: 0.92,
+          ),
+          itemCount: s.currentEntries.length,
+          itemBuilder: (_, idx) => _buildGridCard(s.currentEntries[idx], s, accent),
         ),
-        itemCount: s.currentEntries.length,
-        itemBuilder: (_, idx) => _buildGridCard(s.currentEntries[idx], s, accent),
       );
     }
 
     final compact = s.viewMode == ViewMode.compact;
-    return ListView.separated(
-      padding: const EdgeInsets.only(bottom: 76),
-      itemCount: s.currentEntries.length,
-      separatorBuilder: (_, __) => const Divider(color: Colors.white10, height: 1),
-      itemBuilder: (_, idx) => _buildListRow(s.currentEntries[idx], s, accent, compact: compact),
+    return RefreshIndicator(
+      color: accent,
+      onRefresh: s.refreshCurrentTab,
+      child: ListView.separated(
+        physics: const AlwaysScrollableScrollPhysics(),
+        padding: const EdgeInsets.only(bottom: 76),
+        itemCount: s.currentEntries.length,
+        separatorBuilder: (_, __) => const Divider(color: Colors.white10, height: 1),
+        itemBuilder: (_, idx) => _buildListRow(s.currentEntries[idx], s, accent, compact: compact),
+      ),
     );
   }
 

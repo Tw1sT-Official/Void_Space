@@ -80,6 +80,9 @@ class VoidState extends ChangeNotifier {
   int lastAudioPosMs = 0;
   int audioVisualizerMode = 0; // 0=Equalizer, 1=Disc, 2=Pulse, 3=Album, 4=Lyrics
   Map<String, String> songLyrics = {}; // audioPath -> plain text lyrics
+  Map<String, String> customAlbumArt = {}; // audioPath -> imagePath
+  List<String> customVideoFolders = [];
+  List<String> customAudioFolders = [];
 
   String? lastReaderPath;
   Map<String, Map<String, dynamic>> readerLibrary = {}; // pdfPath -> {page, total, ts}
@@ -154,54 +157,93 @@ class VoidState extends ChangeNotifier {
 
   Future<List<FileEntry>> getVideosFast({bool forceRefresh = false}) async {
     if (!forceRefresh && _cachedVideos != null) return List<FileEntry>.from(_cachedVideos!);
+    final byPath = <String, FileEntry>{};
     if (Platform.isAndroid) {
       final raw = await NativeBridge.queryMediaVideos();
-      if (raw.isNotEmpty) {
-        _cachedVideos = raw.map((m) {
-          final path = m['path'] as String;
-          final name = m['name'] as String;
-          final ext = p.extension(name).toLowerCase().replaceFirst('.', '');
-          return FileEntry(
-            path: path,
-            name: name,
-            isDirectory: false,
-            size: (m['size'] as num?)?.toInt() ?? 0,
-            modified: DateTime.fromMillisecondsSinceEpoch((m['modifiedMs'] as num?)?.toInt() ?? 0),
-            extension: ext,
-            category: FileCategory.video,
-          );
-        }).toList();
-        return List<FileEntry>.from(_cachedVideos!);
+      for (final m in raw) {
+        final path = m['path'] as String;
+        final name = m['name'] as String;
+        final ext = p.extension(name).toLowerCase().replaceFirst('.', '');
+        byPath[path] = FileEntry(
+          path: path,
+          name: name,
+          isDirectory: false,
+          size: (m['size'] as num?)?.toInt() ?? 0,
+          modified: DateTime.fromMillisecondsSinceEpoch((m['modifiedMs'] as num?)?.toInt() ?? 0),
+          extension: ext,
+          category: FileCategory.video,
+        );
       }
     }
-    _cachedVideos = await scanCategory(FileCategory.video, maxResults: 500);
+    // Always scan user-added custom folders (e.g. SD card / unindexed folders)
+    for (final folder in customVideoFolders) {
+      _scanFolderForCategory(folder, FileCategory.video, byPath);
+    }
+    if (byPath.isEmpty) {
+      for (final e in await scanCategory(FileCategory.video, maxResults: 500)) {
+        byPath[e.path] = e;
+      }
+    }
+    _cachedVideos = byPath.values.toList();
     return List<FileEntry>.from(_cachedVideos!);
   }
 
   Future<List<FileEntry>> getAudioFast({bool forceRefresh = false}) async {
     if (!forceRefresh && _cachedAudio != null) return List<FileEntry>.from(_cachedAudio!);
+    final byPath = <String, FileEntry>{};
     if (Platform.isAndroid) {
       final raw = await NativeBridge.queryMediaAudio();
-      if (raw.isNotEmpty) {
-        _cachedAudio = raw.map((m) {
-          final path = m['path'] as String;
-          final name = m['name'] as String;
-          final ext = p.extension(name).toLowerCase().replaceFirst('.', '');
-          return FileEntry(
-            path: path,
-            name: name,
-            isDirectory: false,
-            size: (m['size'] as num?)?.toInt() ?? 0,
-            modified: DateTime.fromMillisecondsSinceEpoch((m['modifiedMs'] as num?)?.toInt() ?? 0),
-            extension: ext,
-            category: FileCategory.audio,
-          );
-        }).toList();
-        return List<FileEntry>.from(_cachedAudio!);
+      for (final m in raw) {
+        final path = m['path'] as String;
+        final name = m['name'] as String;
+        final ext = p.extension(name).toLowerCase().replaceFirst('.', '');
+        byPath[path] = FileEntry(
+          path: path,
+          name: name,
+          isDirectory: false,
+          size: (m['size'] as num?)?.toInt() ?? 0,
+          modified: DateTime.fromMillisecondsSinceEpoch((m['modifiedMs'] as num?)?.toInt() ?? 0),
+          extension: ext,
+          category: FileCategory.audio,
+        );
       }
     }
-    _cachedAudio = await scanCategory(FileCategory.audio, maxResults: 500);
+    // Always scan user-added custom folders (e.g. SD card / unindexed folders)
+    for (final folder in customAudioFolders) {
+      _scanFolderForCategory(folder, FileCategory.audio, byPath);
+    }
+    if (byPath.isEmpty) {
+      for (final e in await scanCategory(FileCategory.audio, maxResults: 500)) {
+        byPath[e.path] = e;
+      }
+    }
+    _cachedAudio = byPath.values.toList();
     return List<FileEntry>.from(_cachedAudio!);
+  }
+
+  void _scanFolderForCategory(String rootPath, FileCategory cat, Map<String, FileEntry> out) {
+    try {
+      final root = Directory(rootPath);
+      if (!root.existsSync()) return;
+      final queue = <Directory>[root];
+      int visited = 0;
+      while (queue.isNotEmpty && visited < 4000) {
+        final dir = queue.removeAt(0);
+        try {
+          for (final entity in dir.listSync(followLinks: false)) {
+            visited++;
+            if (entity is Directory) {
+              if (!p.basename(entity.path).startsWith('.')) queue.add(entity);
+            } else if (entity is File) {
+              final ext = p.extension(entity.path).toLowerCase().replaceFirst('.', '');
+              if (FileEntry.categorizeExtension(ext) == cat) {
+                out.putIfAbsent(entity.path, () => FileEntry.fromEntity(entity));
+              }
+            }
+          }
+        } catch (_) {}
+      }
+    } catch (_) {}
   }
 
   void toggleFavoriteAudio(String path) {
@@ -277,6 +319,14 @@ class VoidState extends ChangeNotifier {
         songLyrics = Map<String, String>.from(jsonDecode(lyricsRaw) as Map);
       } catch (_) {}
     }
+    final artRaw = prefs.getString('customAlbumArt');
+    if (artRaw != null) {
+      try {
+        customAlbumArt = Map<String, String>.from(jsonDecode(artRaw) as Map);
+      } catch (_) {}
+    }
+    customVideoFolders = prefs.getStringList('customVideoFolders') ?? [];
+    customAudioFolders = prefs.getStringList('customAudioFolders') ?? [];
 
     lastReaderPath = prefs.getString('lastReaderPath');
     final rLibRaw = prefs.getString('readerLibrary');
@@ -399,6 +449,9 @@ class VoidState extends ChangeNotifier {
     await prefs.setInt('lastAudioPosMs', lastAudioPosMs);
     await prefs.setInt('audioVisualizerMode', audioVisualizerMode);
     await prefs.setString('songLyrics', jsonEncode(songLyrics));
+    await prefs.setString('customAlbumArt', jsonEncode(customAlbumArt));
+    await prefs.setStringList('customVideoFolders', customVideoFolders);
+    await prefs.setStringList('customAudioFolders', customAudioFolders);
 
     if (lastReaderPath != null) await prefs.setString('lastReaderPath', lastReaderPath!);
     await prefs.setString('readerLibrary', jsonEncode(readerLibrary));
@@ -730,6 +783,54 @@ class VoidState extends ChangeNotifier {
     } else {
       songLyrics[audioPath] = trimmed;
     }
+    _savePrefs();
+    notifyListeners();
+  }
+
+  String? getAlbumArt(String audioPath) {
+    final pth = customAlbumArt[audioPath];
+    if (pth != null && File(pth).existsSync()) return pth;
+    return null;
+  }
+
+  void setAlbumArt(String audioPath, String? imagePath) {
+    if (imagePath == null || imagePath.isEmpty) {
+      customAlbumArt.remove(audioPath);
+    } else {
+      customAlbumArt[audioPath] = imagePath;
+    }
+    _savePrefs();
+    notifyListeners();
+  }
+
+  void addCustomVideoFolder(String path) {
+    if (!customVideoFolders.contains(path)) {
+      customVideoFolders.add(path);
+      _cachedVideos = null;
+      _savePrefs();
+      notifyListeners();
+    }
+  }
+
+  void removeCustomVideoFolder(String path) {
+    customVideoFolders.remove(path);
+    _cachedVideos = null;
+    _savePrefs();
+    notifyListeners();
+  }
+
+  void addCustomAudioFolder(String path) {
+    if (!customAudioFolders.contains(path)) {
+      customAudioFolders.add(path);
+      _cachedAudio = null;
+      _savePrefs();
+      notifyListeners();
+    }
+  }
+
+  void removeCustomAudioFolder(String path) {
+    customAudioFolders.remove(path);
+    _cachedAudio = null;
     _savePrefs();
     notifyListeners();
   }

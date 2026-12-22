@@ -14,7 +14,11 @@ class _SubCue {
   const _SubCue(this.start, this.end, this.text);
 }
 
-enum _AspectMode { fit, fill, crop, stretch }
+enum _AspectMode { fit, crop, stretch, original }
+
+enum _SubStyle { outline, box, solid, shadow, plain }
+
+enum _DragAxis { none, horizontal, verticalLeft, verticalRight, pinch }
 
 class MxVideoPlayerScreen extends StatefulWidget {
   final VoidState? state;
@@ -45,21 +49,25 @@ class _MxVideoPlayerScreenState extends State<MxVideoPlayerScreen> {
   bool _showControls = true;
   bool _isLocked = false;
   bool _inPipMode = false;
-  // Default: rotatable landscape (both left & right), toggleable to free auto-rotate (including portrait!)
+  bool _isPortraitVideo = false;
   bool _freePortraitEnabled = false;
   double _playbackSpeed = 1.0;
   _AspectMode _aspectMode = _AspectMode.fit;
   double _zoomScale = 1.0;
+  double _pinchStartScale = 1.0;
   Timer? _hideTimer;
   Timer? _pauseAutoStopTimer;
 
-  // Gesture-only edge visual bars (Left = Brightness, Right = Volume)
+  // MX Player-Style Audio Mode: HW (0-100%) vs HW+ (0-200% Software Loudness Boost)
+  bool _hwPlusEnabled = false;
   bool _showBrightnessBar = false;
   bool _showVolumeBar = false;
   double _brightnessVal = 0.5;
-  double _volumeVal = 0.5;
+  double _volumeVal = 0.5; // 0.0..1.0 (HW) or 0.0..2.0 (HW+)
 
-  // MX Player-Style Smooth Horizontal Seek State + Live Frame Scrubbing
+  // Unified Gesture State (Pinch + MX Seek + Brightness + Volume)
+  _DragAxis _dragAxis = _DragAxis.none;
+  Offset _dragStartFocal = Offset.zero;
   String? _hudLabel;
   IconData? _hudIcon;
   double _dragAccumDx = 0.0;
@@ -68,11 +76,14 @@ class _MxVideoPlayerScreenState extends State<MxVideoPlayerScreen> {
   DateTime _lastLiveSeekAt = DateTime.fromMillisecondsSinceEpoch(0);
   bool _liveSeekInFlight = false;
 
-  // Subtitles
+  // Live Non-Blocking Subtitle Studio
+  bool _showSubtitleStudio = false;
   List<_SubCue> _subtitles = [];
   String? _subtitleFileName;
-  double _subFontSize = 16;
-  final Color _subColor = Colors.white;
+  double _subFontSize = 17;
+  int _subOffsetMs = 0; // positive = show later, negative = show earlier
+  _SubStyle _subStyle = _SubStyle.outline;
+  Color _subColor = Colors.white;
 
   String get _currentPath => widget.playlist[_currentIndex];
 
@@ -85,15 +96,13 @@ class _MxVideoPlayerScreenState extends State<MxVideoPlayerScreen> {
         if (!mounted) return;
         setState(() {
           _inPipMode = inPip;
-          if (inPip) _showControls = false;
+          if (inPip) {
+            _showControls = false;
+            _showSubtitleStudio = false;
+          }
         });
       },
     );
-    // Start in rotatable landscape (supports both left & right landscape!)
-    SystemChrome.setPreferredOrientations([
-      DeviceOrientation.landscapeLeft,
-      DeviceOrientation.landscapeRight,
-    ]);
     _loadVideo(_currentPath, seekMs: widget.initialPositionMs);
   }
 
@@ -102,6 +111,7 @@ class _MxVideoPlayerScreenState extends State<MxVideoPlayerScreen> {
     _pauseAutoStopTimer?.cancel();
     NativeBridge.setVideoPlayingState(false);
     NativeBridge.setKeepScreenOn(false);
+    NativeBridge.setVideoAudioBoost(100);
     _saveResumeNow();
     _hideTimer?.cancel();
     _controller?.dispose();
@@ -130,6 +140,7 @@ class _MxVideoPlayerScreenState extends State<MxVideoPlayerScreen> {
     _pauseAutoStopTimer?.cancel();
     NativeBridge.setVideoPlayingState(false);
     NativeBridge.setKeepScreenOn(false);
+    NativeBridge.setVideoAudioBoost(100);
     _saveResumeNow();
     _controller?.pause();
     if (mounted) Navigator.pop(context);
@@ -146,11 +157,32 @@ class _MxVideoPlayerScreenState extends State<MxVideoPlayerScreen> {
       _error = null;
       _subtitles = [];
       _subtitleFileName = null;
+      _subOffsetMs = 0;
+      _zoomScale = 1.0;
     });
     await _controller?.dispose();
     try {
       final ctrl = VideoPlayerController.file(File(path));
       await ctrl.initialize();
+
+      // Auto-detect Portrait vs Landscape based on actual video dimensions!
+      final sz = ctrl.value.size;
+      final isPortrait = sz.height > sz.width && sz.width > 0;
+      _isPortraitVideo = isPortrait;
+      if (isPortrait) {
+        _freePortraitEnabled = true;
+        SystemChrome.setPreferredOrientations([
+          DeviceOrientation.portraitUp,
+          DeviceOrientation.portraitDown,
+        ]);
+      } else {
+        _freePortraitEnabled = false;
+        SystemChrome.setPreferredOrientations([
+          DeviceOrientation.landscapeLeft,
+          DeviceOrientation.landscapeRight,
+        ]);
+      }
+
       await ctrl.setPlaybackSpeed(_playbackSpeed);
       if (seekMs > 0 && seekMs < ctrl.value.duration.inMilliseconds) {
         await ctrl.seekTo(Duration(milliseconds: seekMs));
@@ -177,7 +209,6 @@ class _MxVideoPlayerScreenState extends State<MxVideoPlayerScreen> {
   void _toggleOrientationMode() {
     setState(() => _freePortraitEnabled = !_freePortraitEnabled);
     if (_freePortraitEnabled) {
-      // Allow portrait + both landscapes freely!
       SystemChrome.setPreferredOrientations([
         DeviceOrientation.portraitUp,
         DeviceOrientation.landscapeLeft,
@@ -185,13 +216,26 @@ class _MxVideoPlayerScreenState extends State<MxVideoPlayerScreen> {
       ]);
       _flashHud('Auto-Rotate (Portrait + Landscape)', Icons.screen_rotation_rounded);
     } else {
-      // Sensor landscape (rotates smoothly between both landscape sides)
       SystemChrome.setPreferredOrientations([
         DeviceOrientation.landscapeLeft,
         DeviceOrientation.landscapeRight,
       ]);
       _flashHud('Rotatable Landscape', Icons.stay_current_landscape_rounded);
     }
+  }
+
+  void _toggleHwPlusBoost() {
+    setState(() {
+      _hwPlusEnabled = !_hwPlusEnabled;
+      if (!_hwPlusEnabled && _volumeVal > 1.0) {
+        _volumeVal = 1.0;
+        NativeBridge.setVideoAudioBoost(100);
+      }
+    });
+    _flashHud(
+      _hwPlusEnabled ? 'HW+ Audio Boost ON (up to 200%)' : 'HW Audio Mode (100% max)',
+      Icons.surround_sound_rounded,
+    );
   }
 
   void _tryAutoLoadSubtitle(String videoPath) {
@@ -213,6 +257,7 @@ class _MxVideoPlayerScreenState extends State<MxVideoPlayerScreen> {
       setState(() {
         _subtitles = cues;
         _subtitleFileName = p.basename(path);
+        _subOffsetMs = 0;
       });
     } catch (_) {}
   }
@@ -256,8 +301,12 @@ class _MxVideoPlayerScreenState extends State<MxVideoPlayerScreen> {
   String _activeSubtitleText() {
     final pos = _controller?.value.position;
     if (pos == null || _subtitles.isEmpty) return '';
+    // Apply live timing offset so user can sync early/late subtitles while watching!
+    final shiftedMs = pos.inMilliseconds - _subOffsetMs;
+    if (shiftedMs < 0) return '';
+    final shifted = Duration(milliseconds: shiftedMs);
     for (final c in _subtitles) {
-      if (pos >= c.start && pos <= c.end) return c.text;
+      if (shifted >= c.start && shifted <= c.end) return c.text;
     }
     return '';
   }
@@ -270,8 +319,9 @@ class _MxVideoPlayerScreenState extends State<MxVideoPlayerScreen> {
 
   void _scheduleHideControls() {
     _hideTimer?.cancel();
+    if (_showSubtitleStudio) return;
     _hideTimer = Timer(const Duration(seconds: 3), () {
-      if (mounted && (_controller?.value.isPlaying ?? false)) {
+      if (mounted && (_controller?.value.isPlaying ?? false) && !_showSubtitleStudio) {
         setState(() => _showControls = false);
       }
     });
@@ -282,12 +332,12 @@ class _MxVideoPlayerScreenState extends State<MxVideoPlayerScreen> {
     if (_showControls) _scheduleHideControls();
   }
 
-  void _cycleAspect() {
+  void _setAspectMode(_AspectMode mode) {
     setState(() {
-      _aspectMode = _AspectMode.values[(_aspectMode.index + 1) % _AspectMode.values.length];
+      _aspectMode = mode;
       _zoomScale = 1.0;
     });
-    _flashHud('Aspect: ${_aspectMode.name.toUpperCase()}', Icons.aspect_ratio_rounded);
+    _flashHud('Aspect: ${mode.name.toUpperCase()}', Icons.aspect_ratio_rounded);
   }
 
   void _setSpeed(double s) async {
@@ -301,6 +351,7 @@ class _MxVideoPlayerScreenState extends State<MxVideoPlayerScreen> {
     _hideTimer?.cancel();
     showModalBottomSheet(
       context: context,
+      isScrollControlled: true,
       backgroundColor: const Color(0xFF101018),
       shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(18))),
       builder: (ctx) => SafeArea(
@@ -324,6 +375,31 @@ class _MxVideoPlayerScreenState extends State<MxVideoPlayerScreen> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
+                    const Text('ASPECT RATIO', style: TextStyle(color: Colors.white54, fontSize: 10, fontWeight: FontWeight.w900, letterSpacing: 1.1)),
+                    const SizedBox(height: 8),
+                    Wrap(
+                      spacing: 6,
+                      runSpacing: 6,
+                      children: [
+                        (_AspectMode.fit, 'Fit'),
+                        (_AspectMode.crop, 'Crop (Fill Screen)'),
+                        (_AspectMode.stretch, 'Stretch'),
+                        (_AspectMode.original, 'Original 100%'),
+                      ].map((pair) {
+                        final sel = _aspectMode == pair.$1;
+                        return ChoiceChip(
+                          selected: sel,
+                          selectedColor: widget.accentColor,
+                          backgroundColor: const Color(0xFF171724),
+                          label: Text(pair.$2, style: TextStyle(color: sel ? Colors.white : Colors.white70, fontSize: 11, fontWeight: FontWeight.bold)),
+                          onSelected: (_) {
+                            Navigator.pop(ctx);
+                            _setAspectMode(pair.$1);
+                          },
+                        );
+                      }).toList(),
+                    ),
+                    const SizedBox(height: 12),
                     const Text('PLAYBACK SPEED', style: TextStyle(color: Colors.white54, fontSize: 10, fontWeight: FontWeight.w900, letterSpacing: 1.1)),
                     const SizedBox(height: 8),
                     Wrap(
@@ -346,6 +422,43 @@ class _MxVideoPlayerScreenState extends State<MxVideoPlayerScreen> {
                   ],
                 ),
               ),
+              const Divider(color: Colors.white10),
+              ListTile(
+                dense: true,
+                leading: Icon(Icons.surround_sound_rounded, color: _hwPlusEnabled ? widget.accentColor : Colors.white70),
+                title: const Text('Audio Mode (HW / HW+ Boost)', style: TextStyle(color: Colors.white, fontSize: 13)),
+                subtitle: Text(
+                  _hwPlusEnabled ? 'HW+ Active — Volume swipe boosts up to 200%' : 'HW Standard (100% max) — Tap to enable HW+ Boost',
+                  style: TextStyle(color: _hwPlusEnabled ? widget.accentColor : Colors.white38, fontSize: 11),
+                ),
+                onTap: () {
+                  Navigator.pop(ctx);
+                  _toggleHwPlusBoost();
+                },
+              ),
+              ListTile(
+                dense: true,
+                leading: const Icon(Icons.subtitles_rounded, color: Colors.white70),
+                title: Text(_subtitleFileName != null ? 'Subtitles: $_subtitleFileName' : 'Subtitle Studio (.srt / .vtt)', style: const TextStyle(color: Colors.white, fontSize: 13)),
+                subtitle: const Text('Live timing sync, text style, border & size over playing video', style: TextStyle(color: Colors.white38, fontSize: 11)),
+                onTap: () {
+                  Navigator.pop(ctx);
+                  setState(() {
+                    _showSubtitleStudio = true;
+                    _showControls = false;
+                  });
+                },
+              ),
+              ListTile(
+                dense: true,
+                leading: const Icon(Icons.zoom_out_map_rounded, color: Colors.white70),
+                title: Text('Reset Pinch Zoom (${(_zoomScale * 100).round()}%)', style: const TextStyle(color: Colors.white, fontSize: 13)),
+                onTap: () {
+                  Navigator.pop(ctx);
+                  setState(() => _zoomScale = 1.0);
+                  _flashHud('Zoom: 100%', Icons.zoom_in_rounded);
+                },
+              ),
               ListTile(
                 dense: true,
                 leading: const Icon(Icons.picture_in_picture_alt_rounded, color: Colors.white70),
@@ -358,17 +471,8 @@ class _MxVideoPlayerScreenState extends State<MxVideoPlayerScreen> {
               ),
               ListTile(
                 dense: true,
-                leading: const Icon(Icons.subtitles_rounded, color: Colors.white70),
-                title: Text(_subtitleFileName ?? 'Subtitles (.srt / .vtt)', style: const TextStyle(color: Colors.white, fontSize: 13)),
-                onTap: () {
-                  Navigator.pop(ctx);
-                  _openSubtitleMenu();
-                },
-              ),
-              ListTile(
-                dense: true,
                 leading: Icon(_freePortraitEnabled ? Icons.screen_rotation_rounded : Icons.stay_current_landscape_rounded, color: Colors.white70),
-                title: Text(_freePortraitEnabled ? 'Auto-Rotate (Portrait + Landscape)' : 'Rotatable Landscape', style: const TextStyle(color: Colors.white, fontSize: 13)),
+                title: Text(_isPortraitVideo ? 'Orientation (Detected: Portrait)' : (_freePortraitEnabled ? 'Auto-Rotate (Portrait + Landscape)' : 'Rotatable Landscape'), style: const TextStyle(color: Colors.white, fontSize: 13)),
                 onTap: () {
                   Navigator.pop(ctx);
                   _toggleOrientationMode();
@@ -395,8 +499,8 @@ class _MxVideoPlayerScreenState extends State<MxVideoPlayerScreen> {
       _hudLabel = label;
       _hudIcon = icon;
     });
-    Future.delayed(const Duration(milliseconds: 850), () {
-      if (mounted && _pendingSeekPos == null) {
+    Future.delayed(const Duration(milliseconds: 900), () {
+      if (mounted && _pendingSeekPos == null && _dragAxis == _DragAxis.none) {
         setState(() {
           _hudLabel = null;
           _hudIcon = null;
@@ -427,7 +531,7 @@ class _MxVideoPlayerScreenState extends State<MxVideoPlayerScreen> {
     }
   }
 
-  void _openSubtitleMenu() {
+  List<File> _findFolderSubtitles() {
     final folder = Directory(p.dirname(_currentPath));
     final subs = <File>[];
     if (folder.existsSync()) {
@@ -438,65 +542,7 @@ class _MxVideoPlayerScreenState extends State<MxVideoPlayerScreen> {
         }
       }
     }
-
-    showModalBottomSheet(
-      context: context,
-      backgroundColor: const Color(0xFF101018),
-      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(18))),
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setModal) => Padding(
-          padding: const EdgeInsets.all(16),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text('SUBTITLES', style: TextStyle(color: widget.accentColor, fontWeight: FontWeight.w900, letterSpacing: 1.2)),
-              const SizedBox(height: 8),
-              Text(_subtitleFileName != null ? 'Loaded: $_subtitleFileName' : 'No subtitle loaded', style: const TextStyle(color: Colors.white70, fontSize: 12)),
-              Row(
-                children: [
-                  const Text('Size', style: TextStyle(color: Colors.white60, fontSize: 12)),
-                  Expanded(
-                    child: Slider(
-                      value: _subFontSize,
-                      min: 12,
-                      max: 28,
-                      activeColor: widget.accentColor,
-                      onChanged: (v) {
-                        setState(() => _subFontSize = v);
-                        setModal(() {});
-                      },
-                    ),
-                  ),
-                ],
-              ),
-              if (subs.isEmpty)
-                const Padding(
-                  padding: EdgeInsets.symmetric(vertical: 10),
-                  child: Text('No .srt or .vtt files in this video folder.', style: TextStyle(color: Colors.white54, fontSize: 12)),
-                )
-              else
-                ConstrainedBox(
-                  constraints: const BoxConstraints(maxHeight: 160),
-                  child: ListView.builder(
-                    shrinkWrap: true,
-                    itemCount: subs.length,
-                    itemBuilder: (_, i) => ListTile(
-                      dense: true,
-                      leading: Icon(Icons.subtitles_rounded, color: widget.accentColor, size: 18),
-                      title: Text(p.basename(subs[i].path), style: const TextStyle(color: Colors.white, fontSize: 13)),
-                      onTap: () {
-                        _loadSubtitleFile(subs[i].path);
-                        Navigator.pop(ctx);
-                      },
-                    ),
-                  ),
-                ),
-            ],
-          ),
-        ),
-      ),
-    );
+    return subs;
   }
 
   String _fmtDur(Duration d) {
@@ -506,11 +552,134 @@ class _MxVideoPlayerScreenState extends State<MxVideoPlayerScreen> {
     return h > 0 ? '$h:$m:$s' : '$m:$s';
   }
 
+  void _onScaleStart(ScaleStartDetails details, VideoPlayerValue val) async {
+    if (_isLocked) return;
+    _dragStartFocal = details.focalPoint;
+    _pinchStartScale = _zoomScale;
+    _dragAccumDx = 0.0;
+    _gestureStartPos = val.position;
+    _pendingSeekPos = null;
+    _lastLiveSeekAt = DateTime.fromMillisecondsSinceEpoch(0);
+
+    if (details.pointerCount >= 2) {
+      _dragAxis = _DragAxis.pinch;
+    } else {
+      _dragAxis = _DragAxis.none;
+      _brightnessVal = await NativeBridge.getBrightness();
+      final sysVol = await NativeBridge.getVolume();
+      if (!_hwPlusEnabled || _volumeVal <= 1.0) {
+        _volumeVal = sysVol;
+      }
+    }
+  }
+
+  void _onScaleUpdate(ScaleUpdateDetails details, VideoPlayerController ctrl, VideoPlayerValue val) {
+    if (_isLocked) return;
+    final screenW = MediaQuery.of(context).size.width;
+
+    // 2-Finger Pinch-to-Zoom (0.5x to 4.0x)
+    if (details.pointerCount >= 2 || _dragAxis == _DragAxis.pinch) {
+      _dragAxis = _DragAxis.pinch;
+      final nextScale = (_pinchStartScale * details.scale).clamp(0.5, 4.0);
+      setState(() {
+        _zoomScale = nextScale;
+        _hudIcon = Icons.zoom_in_rounded;
+        _hudLabel = 'Zoom: ${(nextScale * 100).round()}%';
+      });
+      return;
+    }
+
+    // Determine single-finger axis once user moves > 8px
+    final totalDelta = details.focalPoint - _dragStartFocal;
+    if (_dragAxis == _DragAxis.none) {
+      if (totalDelta.distance < 8.0) return;
+      if (totalDelta.dx.abs() >= totalDelta.dy.abs()) {
+        _dragAxis = _DragAxis.horizontal;
+        _pendingSeekPos = _gestureStartPos;
+      } else {
+        if (_dragStartFocal.dx < screenW * 0.5) {
+          _dragAxis = _DragAxis.verticalLeft;
+          setState(() {
+            _showBrightnessBar = true;
+            _showVolumeBar = false;
+          });
+        } else {
+          _dragAxis = _DragAxis.verticalRight;
+          setState(() {
+            _showVolumeBar = true;
+            _showBrightnessBar = false;
+          });
+        }
+      }
+    }
+
+    if (_dragAxis == _DragAxis.horizontal) {
+      // MX Player-calibrated seek sensitivity: ~1s per 7px + live video frame scrubbing
+      _dragAccumDx += details.focalPointDelta.dx;
+      final totalMs = val.duration.inMilliseconds;
+      final deltaMs = (_dragAccumDx * 145).round();
+      final targetMs = (_gestureStartPos.inMilliseconds + deltaMs).clamp(0, totalMs);
+      final next = Duration(milliseconds: targetMs);
+      _pendingSeekPos = next;
+      final diffSec = (next - _gestureStartPos).inSeconds;
+      setState(() {
+        _hudIcon = diffSec >= 0 ? Icons.fast_forward_rounded : Icons.fast_rewind_rounded;
+        _hudLabel = '${_fmtDur(next)}  (${diffSec >= 0 ? "+" : ""}${diffSec}s)';
+      });
+      final now = DateTime.now();
+      if (!_liveSeekInFlight && now.difference(_lastLiveSeekAt).inMilliseconds >= 120) {
+        _lastLiveSeekAt = now;
+        _liveSeekInFlight = true;
+        ctrl.seekTo(next).whenComplete(() => _liveSeekInFlight = false);
+      }
+    } else if (_dragAxis == _DragAxis.verticalLeft) {
+      final delta = -details.focalPointDelta.dy / 220.0;
+      _brightnessVal = (_brightnessVal + delta).clamp(0.01, 1.0);
+      NativeBridge.setBrightness(_brightnessVal);
+      setState(() {});
+    } else if (_dragAxis == _DragAxis.verticalRight) {
+      final maxVol = _hwPlusEnabled ? 2.0 : 1.0;
+      final delta = -details.focalPointDelta.dy / (_hwPlusEnabled ? 170.0 : 220.0);
+      _volumeVal = (_volumeVal + delta).clamp(0.0, maxVol);
+      if (_volumeVal <= 1.0) {
+        NativeBridge.setVolume(_volumeVal);
+        NativeBridge.setVideoAudioBoost(100);
+      } else {
+        NativeBridge.setVolume(1.0);
+        NativeBridge.setVideoAudioBoost((_volumeVal * 100).round().clamp(100, 200));
+      }
+      setState(() {});
+    }
+  }
+
+  Future<void> _onScaleEnd(ScaleEndDetails details, VideoPlayerController ctrl) async {
+    if (_isLocked) return;
+    final axis = _dragAxis;
+    _dragAxis = _DragAxis.none;
+
+    if (axis == _DragAxis.horizontal && _pendingSeekPos != null) {
+      final target = _pendingSeekPos!;
+      _pendingSeekPos = null;
+      await ctrl.seekTo(target);
+      _saveResumeNow();
+    }
+
+    if (mounted) {
+      setState(() {
+        _showBrightnessBar = false;
+        _showVolumeBar = false;
+        _hudLabel = null;
+        _hudIcon = null;
+      });
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final ctrl = _controller;
     final val = ctrl?.value;
     final subText = _activeSubtitleText();
+    final screenSize = MediaQuery.of(context).size;
 
     return Scaffold(
       backgroundColor: Colors.black,
@@ -544,100 +713,18 @@ class _MxVideoPlayerScreenState extends State<MxVideoPlayerScreen> {
               behavior: HitTestBehavior.opaque,
               onTap: _toggleControls,
               onDoubleTapDown: _handleDoubleTap,
-              onVerticalDragStart: _isLocked
-                  ? null
-                  : (details) async {
-                      _brightnessVal = await NativeBridge.getBrightness();
-                      _volumeVal = await NativeBridge.getVolume();
-                      final w = MediaQuery.of(context).size.width;
-                      if (!mounted) return;
-                      setState(() {
-                        if (details.globalPosition.dx < w * 0.5) {
-                          _showBrightnessBar = true;
-                          _showVolumeBar = false;
-                        } else {
-                          _showVolumeBar = true;
-                          _showBrightnessBar = false;
-                        }
-                      });
-                    },
-              onVerticalDragUpdate: _isLocked
-                  ? null
-                  : (details) {
-                      final delta = -details.delta.dy / 220.0;
-                      if (_showBrightnessBar) {
-                        _brightnessVal = (_brightnessVal + delta).clamp(0.01, 1.0);
-                        NativeBridge.setBrightness(_brightnessVal);
-                        setState(() {});
-                      } else if (_showVolumeBar) {
-                        _volumeVal = (_volumeVal + delta).clamp(0.0, 1.0);
-                        NativeBridge.setVolume(_volumeVal);
-                        setState(() {});
-                      }
-                    },
-              onVerticalDragEnd: (_) {
-                if (!_isLocked) {
-                  setState(() {
-                    _showBrightnessBar = false;
-                    _showVolumeBar = false;
-                  });
-                }
-              },
-              onHorizontalDragStart: _isLocked
-                  ? null
-                  : (_) {
-                      _dragAccumDx = 0.0;
-                      _gestureStartPos = val.position;
-                      _pendingSeekPos = _gestureStartPos;
-                      _lastLiveSeekAt = DateTime.fromMillisecondsSinceEpoch(0);
-                    },
-              onHorizontalDragUpdate: _isLocked
-                  ? null
-                  : (details) {
-                      // MX Player-calibrated seek sensitivity: ~1 second per ~7 logical pixels
-                      // (~25-30 seconds for a half-screen swipe regardless of total movie length)
-                      _dragAccumDx += details.delta.dx;
-                      final totalMs = val.duration.inMilliseconds;
-                      final deltaMs = (_dragAccumDx * 145).round();
-                      final targetMs = (_gestureStartPos.inMilliseconds + deltaMs).clamp(0, totalMs);
-                      final next = Duration(milliseconds: targetMs);
-                      _pendingSeekPos = next;
-                      final diffSec = (next - _gestureStartPos).inSeconds;
-                      setState(() {
-                        _hudIcon = diffSec >= 0 ? Icons.fast_forward_rounded : Icons.fast_rewind_rounded;
-                        _hudLabel = '${_fmtDur(next)}  (${diffSec >= 0 ? "+" : ""}${diffSec}s)';
-                      });
-                      // Live video frame scrubbing while dragging (throttled ~120ms for smooth decoder preview)
-                      final now = DateTime.now();
-                      if (!_liveSeekInFlight && now.difference(_lastLiveSeekAt).inMilliseconds >= 120) {
-                        _lastLiveSeekAt = now;
-                        _liveSeekInFlight = true;
-                        ctrl.seekTo(next).whenComplete(() {
-                          _liveSeekInFlight = false;
-                        });
-                      }
-                    },
-              onHorizontalDragEnd: (_) async {
-                if (!_isLocked && _pendingSeekPos != null) {
-                  final target = _pendingSeekPos!;
-                  _pendingSeekPos = null;
-                  await ctrl.seekTo(target);
-                  _saveResumeNow();
-                  if (mounted) {
-                    setState(() {
-                      _hudLabel = null;
-                      _hudIcon = null;
-                    });
-                  }
-                }
-              },
-              child: InteractiveViewer(
-                panEnabled: !_isLocked,
-                scaleEnabled: !_isLocked,
-                minScale: 0.8,
-                maxScale: 3.0,
-                onInteractionUpdate: (d) => _zoomScale = d.scale,
-                child: Center(child: _buildFittedVideo(ctrl, val)),
+              onScaleStart: (d) => _onScaleStart(d, val),
+              onScaleUpdate: (d) => _onScaleUpdate(d, ctrl, val),
+              onScaleEnd: (d) => _onScaleEnd(d, ctrl),
+              child: SizedBox(
+                width: screenSize.width,
+                height: screenSize.height,
+                child: ClipRect(
+                  child: Transform.scale(
+                    scale: _zoomScale,
+                    child: _buildFittedVideo(ctrl, val, screenSize),
+                  ),
+                ),
               ),
             ),
 
@@ -647,7 +734,13 @@ class _MxVideoPlayerScreenState extends State<MxVideoPlayerScreen> {
               top: 0,
               bottom: 0,
               child: Center(
-                child: _buildEdgeVerticalBar(icon: Icons.brightness_6_rounded, value: _brightnessVal, accent: widget.accentColor),
+                child: _buildEdgeVerticalBar(
+                  icon: Icons.brightness_6_rounded,
+                  value: _brightnessVal,
+                  maxValue: 1.0,
+                  label: '${(_brightnessVal * 100).round()}%',
+                  accent: widget.accentColor,
+                ),
               ),
             ),
 
@@ -658,56 +751,336 @@ class _MxVideoPlayerScreenState extends State<MxVideoPlayerScreen> {
               bottom: 0,
               child: Center(
                 child: _buildEdgeVerticalBar(
-                  icon: _volumeVal == 0 ? Icons.volume_off_rounded : Icons.volume_up_rounded,
+                  icon: _volumeVal == 0 ? Icons.volume_off_rounded : (_volumeVal > 1.0 ? Icons.campaign_rounded : Icons.volume_up_rounded),
                   value: _volumeVal,
-                  accent: widget.accentColor,
+                  maxValue: _hwPlusEnabled ? 2.0 : 1.0,
+                  label: _volumeVal > 1.0 ? 'HW+ ${(_volumeVal * 100).round()}%' : '${(_volumeVal * 100).round()}%',
+                  accent: _volumeVal > 1.0 ? const Color(0xFFFF9800) : widget.accentColor,
                 ),
               ),
             ),
 
           if (subText.isNotEmpty)
             Positioned(
-              left: 20,
-              right: 20,
-              bottom: _showControls ? 110 : 28,
-              child: Center(
-                child: Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-                  decoration: BoxDecoration(color: Colors.black.withOpacity(0.68), borderRadius: BorderRadius.circular(8)),
-                  child: Text(subText, textAlign: TextAlign.center, style: TextStyle(color: _subColor, fontSize: _subFontSize, fontWeight: FontWeight.w600)),
-                ),
+              left: 18,
+              right: 18,
+              bottom: _showSubtitleStudio ? 205 : (_showControls ? 112 : 28),
+              child: IgnorePointer(
+                child: Center(child: _buildStyledSubtitle(subText)),
               ),
             ),
 
           if (_hudLabel != null)
-            Center(
-              child: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
-                decoration: BoxDecoration(
-                  color: Colors.black.withOpacity(0.78),
-                  borderRadius: BorderRadius.circular(14),
-                  border: Border.all(color: widget.accentColor.withOpacity(0.6)),
-                ),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    if (_hudIcon != null) Icon(_hudIcon, color: widget.accentColor, size: 30),
-                    const SizedBox(height: 4),
-                    Text(_hudLabel!, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 15)),
-                  ],
+            IgnorePointer(
+              child: Center(
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
+                  decoration: BoxDecoration(
+                    color: Colors.black.withOpacity(0.78),
+                    borderRadius: BorderRadius.circular(14),
+                    border: Border.all(color: widget.accentColor.withOpacity(0.6)),
+                  ),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      if (_hudIcon != null) Icon(_hudIcon, color: widget.accentColor, size: 30),
+                      const SizedBox(height: 4),
+                      Text(_hudLabel!, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 15)),
+                    ],
+                  ),
                 ),
               ),
             ),
 
-          if (_showControls && !_inPipMode) _isLocked ? _buildLockedOverlay() : _buildFullControls(ctrl, val),
+          if (_showControls && !_inPipMode && !_showSubtitleStudio)
+            _isLocked ? _buildLockedOverlay() : _buildFullControls(ctrl, val),
+
+          // Live Non-Blocking Floating Subtitle Studio (keeps video playing & interactive!)
+          if (_showSubtitleStudio && !_inPipMode)
+            _buildFloatingSubtitleStudio(ctrl, val),
         ],
       ),
     );
   }
 
-  Widget _buildEdgeVerticalBar({required IconData icon, required double value, required Color accent}) {
+  Widget _buildStyledSubtitle(String text) {
+    switch (_subStyle) {
+      case _SubStyle.plain:
+        return Text(
+          text,
+          textAlign: TextAlign.center,
+          style: TextStyle(color: _subColor, fontSize: _subFontSize, fontWeight: FontWeight.w600),
+        );
+      case _SubStyle.shadow:
+        return Text(
+          text,
+          textAlign: TextAlign.center,
+          style: TextStyle(
+            color: _subColor,
+            fontSize: _subFontSize,
+            fontWeight: FontWeight.bold,
+            shadows: const [
+              Shadow(color: Colors.black, blurRadius: 6, offset: Offset(1.5, 1.5)),
+              Shadow(color: Colors.black, blurRadius: 10, offset: Offset(-1, -1)),
+            ],
+          ),
+        );
+      case _SubStyle.outline:
+        return Stack(
+          children: [
+            Text(
+              text,
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                fontSize: _subFontSize,
+                fontWeight: FontWeight.bold,
+                foreground: Paint()
+                  ..style = PaintingStyle.stroke
+                  ..strokeWidth = 3.2
+                  ..color = Colors.black,
+              ),
+            ),
+            Text(
+              text,
+              textAlign: TextAlign.center,
+              style: TextStyle(color: _subColor, fontSize: _subFontSize, fontWeight: FontWeight.bold),
+            ),
+          ],
+        );
+      case _SubStyle.box:
+        return Container(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+          decoration: BoxDecoration(color: Colors.black.withOpacity(0.58), borderRadius: BorderRadius.circular(8)),
+          child: Text(text, textAlign: TextAlign.center, style: TextStyle(color: _subColor, fontSize: _subFontSize, fontWeight: FontWeight.w600)),
+        );
+      case _SubStyle.solid:
+        return Container(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+          decoration: BoxDecoration(color: Colors.black, borderRadius: BorderRadius.circular(6)),
+          child: Text(text, textAlign: TextAlign.center, style: TextStyle(color: _subColor, fontSize: _subFontSize, fontWeight: FontWeight.w600)),
+        );
+    }
+  }
+
+  Widget _buildFloatingSubtitleStudio(VideoPlayerController? ctrl, VideoPlayerValue? val) {
+    final accent = widget.accentColor;
+    final subs = _findFolderSubtitles();
+    final offsetSec = (_subOffsetMs / 1000.0).toStringAsFixed(1);
+    final colors = [Colors.white, const Color(0xFFFFEB3B), const Color(0xFF00E5FF), const Color(0xFF69F0AE), accent];
+
+    return Positioned(
+      left: 10,
+      right: 10,
+      bottom: 10,
+      child: SafeArea(
+        top: false,
+        child: Container(
+          padding: const EdgeInsets.fromLTRB(12, 8, 12, 10),
+          decoration: BoxDecoration(
+            color: const Color(0xD90E0E17),
+            borderRadius: BorderRadius.circular(16),
+            border: Border.all(color: accent.withOpacity(0.55)),
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Icon(Icons.subtitles_rounded, color: accent, size: 18),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Text(
+                      _subtitleFileName ?? 'SUBTITLE STUDIO (Live Preview)',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(color: accent, fontWeight: FontWeight.w900, fontSize: 12, letterSpacing: 0.8),
+                    ),
+                  ),
+                  if (ctrl != null && val != null) ...[
+                    IconButton(
+                      padding: EdgeInsets.zero,
+                      constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+                      icon: const Icon(Icons.replay_5_rounded, color: Colors.white70, size: 19),
+                      onPressed: () {
+                        final t = (val.position.inMilliseconds - 5000).clamp(0, val.duration.inMilliseconds);
+                        ctrl.seekTo(Duration(milliseconds: t));
+                      },
+                    ),
+                    IconButton(
+                      padding: EdgeInsets.zero,
+                      constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+                      icon: Icon(val.isPlaying ? Icons.pause_rounded : Icons.play_arrow_rounded, color: Colors.white, size: 22),
+                      onPressed: () {
+                        val.isPlaying ? ctrl.pause() : ctrl.play();
+                        setState(() {});
+                      },
+                    ),
+                    IconButton(
+                      padding: EdgeInsets.zero,
+                      constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+                      icon: const Icon(Icons.forward_5_rounded, color: Colors.white70, size: 19),
+                      onPressed: () {
+                        final t = (val.position.inMilliseconds + 5000).clamp(0, val.duration.inMilliseconds);
+                        ctrl.seekTo(Duration(milliseconds: t));
+                      },
+                    ),
+                  ],
+                  TextButton(
+                    style: TextButton.styleFrom(padding: const EdgeInsets.symmetric(horizontal: 8), minimumSize: const Size(48, 30)),
+                    onPressed: () => setState(() => _showSubtitleStudio = false),
+                    child: Text('DONE', style: TextStyle(color: accent, fontWeight: FontWeight.w900, fontSize: 12)),
+                  ),
+                ],
+              ),
+              // Live Timing Offset Row
+              Row(
+                children: [
+                  const Text('Timing', style: TextStyle(color: Colors.white70, fontSize: 11, fontWeight: FontWeight.bold)),
+                  const SizedBox(width: 6),
+                  _miniBtn('-0.5s', () => setState(() => _subOffsetMs -= 500)),
+                  _miniBtn('-0.1s', () => setState(() => _subOffsetMs -= 100)),
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 6),
+                    child: GestureDetector(
+                      onTap: () => setState(() => _subOffsetMs = 0),
+                      child: Text(
+                        '${_subOffsetMs >= 0 ? "+" : ""}${offsetSec}s',
+                        style: TextStyle(color: _subOffsetMs == 0 ? Colors.white60 : accent, fontSize: 12, fontWeight: FontWeight.w900),
+                      ),
+                    ),
+                  ),
+                  _miniBtn('+0.1s', () => setState(() => _subOffsetMs += 100)),
+                  _miniBtn('+0.5s', () => setState(() => _subOffsetMs += 500)),
+                  const Spacer(),
+                  if (subs.isNotEmpty)
+                    PopupMenuButton<String>(
+                      color: const Color(0xFF14141F),
+                      tooltip: 'Choose Subtitle File',
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                        decoration: BoxDecoration(color: Colors.white10, borderRadius: BorderRadius.circular(8)),
+                        child: const Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(Icons.folder_open_rounded, color: Colors.white70, size: 14),
+                            SizedBox(width: 4),
+                            Text('FILE', style: TextStyle(color: Colors.white, fontSize: 10, fontWeight: FontWeight.bold)),
+                          ],
+                        ),
+                      ),
+                      onSelected: (v) {
+                        if (v == '__off__') {
+                          setState(() {
+                            _subtitles = [];
+                            _subtitleFileName = null;
+                          });
+                        } else {
+                          _loadSubtitleFile(v);
+                        }
+                      },
+                      itemBuilder: (_) => [
+                        const PopupMenuItem(value: '__off__', child: Text('Off (Hide Subtitles)', style: TextStyle(color: Colors.redAccent))),
+                        ...subs.map((f) => PopupMenuItem(value: f.path, child: Text(p.basename(f.path), style: const TextStyle(color: Colors.white)))),
+                      ],
+                    ),
+                ],
+              ),
+              // Size + Color Row
+              Row(
+                children: [
+                  const Text('Size', style: TextStyle(color: Colors.white70, fontSize: 11, fontWeight: FontWeight.bold)),
+                  Expanded(
+                    child: SliderTheme(
+                      data: SliderTheme.of(context).copyWith(trackHeight: 2.5, thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 6)),
+                      child: Slider(
+                        value: _subFontSize,
+                        min: 12,
+                        max: 32,
+                        activeColor: accent,
+                        onChanged: (v) => setState(() => _subFontSize = v),
+                      ),
+                    ),
+                  ),
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: colors.map((c) {
+                      final sel = _subColor.value == c.value;
+                      return GestureDetector(
+                        onTap: () => setState(() => _subColor = c),
+                        child: Container(
+                          width: 20,
+                          height: 20,
+                          margin: const EdgeInsets.only(left: 5),
+                          decoration: BoxDecoration(
+                            color: c,
+                            shape: BoxShape.circle,
+                            border: Border.all(color: sel ? accent : Colors.white24, width: sel ? 2.4 : 1),
+                          ),
+                        ),
+                      );
+                    }).toList(),
+                  ),
+                ],
+              ),
+              // Text Style Row (No BG / Outline / Box / Solid / Shadow)
+              SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                child: Row(
+                  children: [
+                    (_SubStyle.outline, 'Border / Outline'),
+                    (_SubStyle.plain, 'No BG'),
+                    (_SubStyle.box, 'Translucent Box'),
+                    (_SubStyle.solid, 'Solid Box'),
+                    (_SubStyle.shadow, 'Drop Shadow'),
+                  ].map((pair) {
+                    final sel = _subStyle == pair.$1;
+                    return Padding(
+                      padding: const EdgeInsets.only(right: 6),
+                      child: ChoiceChip(
+                        visualDensity: VisualDensity.compact,
+                        selected: sel,
+                        selectedColor: accent,
+                        backgroundColor: const Color(0xFF1A1A26),
+                        label: Text(pair.$2, style: TextStyle(color: sel ? Colors.white : Colors.white70, fontSize: 10, fontWeight: FontWeight.bold)),
+                        onSelected: (_) => setState(() => _subStyle = pair.$1),
+                      ),
+                    );
+                  }).toList(),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _miniBtn(String label, VoidCallback onTap) {
+    return Padding(
+      padding: const EdgeInsets.only(right: 4),
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(6),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+          decoration: BoxDecoration(color: Colors.white10, borderRadius: BorderRadius.circular(6)),
+          child: Text(label, style: const TextStyle(color: Colors.white, fontSize: 10, fontWeight: FontWeight.bold)),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildEdgeVerticalBar({
+    required IconData icon,
+    required double value,
+    required double maxValue,
+    required String label,
+    required Color accent,
+  }) {
+    final ratio = (value / maxValue).clamp(0.0, 1.0);
     return Container(
-      width: 40,
+      width: 48,
       padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 6),
       decoration: BoxDecoration(
         color: Colors.black.withOpacity(0.76),
@@ -725,35 +1098,50 @@ class _MxVideoPlayerScreenState extends State<MxVideoPlayerScreen> {
             decoration: BoxDecoration(color: Colors.white24, borderRadius: BorderRadius.circular(4)),
             alignment: Alignment.bottomCenter,
             child: FractionallySizedBox(
-              heightFactor: value.clamp(0.0, 1.0),
+              heightFactor: ratio,
               child: Container(decoration: BoxDecoration(color: accent, borderRadius: BorderRadius.circular(4))),
             ),
           ),
           const SizedBox(height: 8),
-          Text('${(value * 100).round()}%', style: const TextStyle(color: Colors.white, fontSize: 10, fontWeight: FontWeight.bold)),
+          Text(label, textAlign: TextAlign.center, style: const TextStyle(color: Colors.white, fontSize: 9, fontWeight: FontWeight.bold)),
         ],
       ),
     );
   }
 
-  Widget _buildFittedVideo(VideoPlayerController ctrl, VideoPlayerValue val) {
-    final child = AspectRatio(aspectRatio: val.aspectRatio, child: VideoPlayer(ctrl));
+  Widget _buildFittedVideo(VideoPlayerController ctrl, VideoPlayerValue val, Size screenSize) {
+    final vw = val.size.width > 0 ? val.size.width : 16.0;
+    final vh = val.size.height > 0 ? val.size.height : 9.0;
     switch (_aspectMode) {
       case _AspectMode.fit:
-        return Transform.scale(scale: _zoomScale, child: child);
-      case _AspectMode.fill:
+        return Center(
+          child: AspectRatio(aspectRatio: vw / vh, child: VideoPlayer(ctrl)),
+        );
       case _AspectMode.crop:
-        return SizedBox.expand(
+        return SizedBox(
+          width: screenSize.width,
+          height: screenSize.height,
           child: FittedBox(
             fit: BoxFit.cover,
-            child: SizedBox(width: val.size.width, height: val.size.height, child: VideoPlayer(ctrl)),
+            clipBehavior: Clip.hardEdge,
+            child: SizedBox(width: vw, height: vh, child: VideoPlayer(ctrl)),
           ),
         );
       case _AspectMode.stretch:
-        return SizedBox.expand(
+        return SizedBox(
+          width: screenSize.width,
+          height: screenSize.height,
           child: FittedBox(
             fit: BoxFit.fill,
-            child: SizedBox(width: val.size.width, height: val.size.height, child: VideoPlayer(ctrl)),
+            child: SizedBox(width: vw, height: vh, child: VideoPlayer(ctrl)),
+          ),
+        );
+      case _AspectMode.original:
+        return Center(
+          child: SizedBox(
+            width: (vw / MediaQuery.of(context).devicePixelRatio).clamp(120.0, screenSize.width),
+            height: (vh / MediaQuery.of(context).devicePixelRatio).clamp(120.0, screenSize.height),
+            child: AspectRatio(aspectRatio: vw / vh, child: VideoPlayer(ctrl)),
           ),
         );
     }
@@ -799,6 +1187,23 @@ class _MxVideoPlayerScreenState extends State<MxVideoPlayerScreen> {
                 ),
                 Expanded(
                   child: Text(p.basename(_currentPath), style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 13), overflow: TextOverflow.ellipsis),
+                ),
+                // MX Player-style HW / HW+ quick toggle badge
+                GestureDetector(
+                  onTap: _toggleHwPlusBoost,
+                  child: Container(
+                    margin: const EdgeInsets.only(right: 4),
+                    padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+                    decoration: BoxDecoration(
+                      color: _hwPlusEnabled ? widget.accentColor.withOpacity(0.28) : Colors.white12,
+                      borderRadius: BorderRadius.circular(6),
+                      border: Border.all(color: _hwPlusEnabled ? widget.accentColor : Colors.white24),
+                    ),
+                    child: Text(
+                      _hwPlusEnabled ? 'HW+' : 'HW',
+                      style: TextStyle(color: _hwPlusEnabled ? widget.accentColor : Colors.white70, fontSize: 10, fontWeight: FontWeight.w900),
+                    ),
+                  ),
                 ),
                 if (_playbackSpeed != 1.0)
                   Padding(
@@ -854,7 +1259,6 @@ class _MxVideoPlayerScreenState extends State<MxVideoPlayerScreen> {
                       icon: const Icon(Icons.lock_open_rounded, color: Colors.white70, size: 20),
                       onPressed: () => setState(() => _isLocked = true),
                     ),
-                    // Clean controls without backward/forward buttons
                     Row(
                       children: [
                         IconButton(
@@ -891,8 +1295,12 @@ class _MxVideoPlayerScreenState extends State<MxVideoPlayerScreen> {
                       ],
                     ),
                     IconButton(
-                      icon: const Icon(Icons.aspect_ratio_rounded, color: Colors.white70, size: 20),
-                      onPressed: _cycleAspect,
+                      icon: const Icon(Icons.subtitles_rounded, color: Colors.white70, size: 20),
+                      tooltip: 'Subtitle Studio',
+                      onPressed: () => setState(() {
+                        _showSubtitleStudio = true;
+                        _showControls = false;
+                      }),
                     ),
                   ],
                 ),

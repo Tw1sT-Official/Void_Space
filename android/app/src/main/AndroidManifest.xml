@@ -22,6 +22,9 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <uses-permission android:name="com.android.launcher.permission.INSTALL_SHORTCUT" />
 
     <application
         android:label="Void Space"
@@ -158,40 +161,12 @@
             android:exported="false"
             android:foregroundServiceType="mediaPlayback" />
 
-        <!-- 6 Native 1x1 Subsystem Home Screen Widgets -->
-        <receiver android:name=".VoidVisionWidget" android:label="Void Vision" android:exported="true">
+        <!-- Void Sound Interactive Media Player Widget (4x1) -->
+        <receiver android:name=".VoidSoundPlayerWidget" android:label="Void Sound Player" android:exported="true">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
             </intent-filter>
-            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_info_vision" />
-        </receiver>
-
-        <receiver android:name=".VoidSoundWidget" android:label="Void Sound" android:exported="true">
-            <intent-filter>
-                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
-            </intent-filter>
-            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_info_sound" />
-        </receiver>
-
-        <receiver android:name=".VoidReaderWidget" android:label="Void Reader" android:exported="true">
-            <intent-filter>
-                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
-            </intent-filter>
-            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_info_reader" />
-        </receiver>
-
-        <receiver android:name=".VoidTransferWidget" android:label="Void Transfer" android:exported="true">
-            <intent-filter>
-                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
-            </intent-filter>
-            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_info_transfer" />
-        </receiver>
-
-        <receiver android:name=".VoidEditorWidget" android:label="Void Editor" android:exported="true">
-            <intent-filter>
-                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
-            </intent-filter>
-            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_info_editor" />
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_info_sound_player" />
         </receiver>
 
         <provider

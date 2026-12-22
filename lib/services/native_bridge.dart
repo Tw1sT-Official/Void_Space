@@ -297,6 +297,52 @@ class NativeBridge {
     } catch (_) {}
   }
 
+  static Future<bool> setVideoAudioBoost(int boostPercent) async {
+    if (!Platform.isAndroid) return false;
+    try {
+      return (await _channel.invokeMethod<bool>('setVideoAudioBoost', {'boostPercent': boostPercent.clamp(100, 200)})) ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  static Future<bool> pinHomeShortcut(String target, String label) async {
+    if (!Platform.isAndroid) return false;
+    try {
+      return (await _channel.invokeMethod<bool>('pinHomeShortcut', {'target': target, 'label': label})) ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  static Future<Map<String, dynamic>> audioGetEq() async {
+    if (!Platform.isAndroid) return {};
+    try {
+      return (await _channel.invokeMapMethod<String, dynamic>('audioGetEq')) ?? {};
+    } catch (_) {
+      return {};
+    }
+  }
+
+  static Future<void> audioSetEq({
+    required bool enabled,
+    required String preset,
+    required List<int> bands,
+    required int bassBoost,
+    required int virtualizer,
+  }) async {
+    if (!Platform.isAndroid) return;
+    try {
+      await _channel.invokeMethod('audioSetEq', {
+        'enabled': enabled,
+        'preset': preset,
+        'bands': bands,
+        'bassBoost': bassBoost,
+        'virtualizer': virtualizer,
+      });
+    } catch (_) {}
+  }
+
   static Future<bool> enterPip() async {
     if (!Platform.isAndroid) return false;
     try {

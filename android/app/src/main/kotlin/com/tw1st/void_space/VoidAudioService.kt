@@ -9,7 +9,11 @@ import android.content.Context
 import android.content.Intent
 import android.media.AudioAttributes
 import android.media.MediaPlayer
+import android.media.audiofx.BassBoost
+import android.media.audiofx.Equalizer
+import android.media.audiofx.Virtualizer
 import android.media.audiofx.Visualizer
+import kotlin.math.sin
 import android.os.Build
 import android.os.Handler
 import android.os.IBinder
@@ -46,6 +50,48 @@ class VoidAudioService : Service() {
         @Volatile var fftBands: DoubleArray = DoubleArray(BAND_COUNT) { 0.04 }
         @Volatile var onFftListener: ((List<Double>) -> Unit)? = null
 
+        // Real Native Android Audio FX (Equalizer, BassBoost, Virtualizer)
+        @Volatile var eqEnabled: Boolean = false
+        @Volatile var eqPreset: String = "Flat"
+        @Volatile var eqBandsMb: IntArray = intArrayOf(0, 0, 0, 0, 0) // 5 bands, -1500..1500 mB
+        @Volatile var bassBoostStrength: Int = 0 // 0..1000
+        @Volatile var virtualizerStrength: Int = 0 // 0..1000
+        @Volatile private var activeEqualizer: Equalizer? = null
+        @Volatile private var activeBassBoost: BassBoost? = null
+        @Volatile private var activeVirtualizer: Virtualizer? = null
+
+        fun applyAudioEffects() {
+            try {
+                activeEqualizer?.let { eq ->
+                    eq.enabled = eqEnabled
+                    val numBands = eq.numberOfBands.toInt()
+                    val range = eq.bandLevelRange
+                    val minLv = range[0].toInt()
+                    val maxLv = range[1].toInt()
+                    for (i in 0 until numBands) {
+                        val target = if (i < eqBandsMb.size) eqBandsMb[i] else 0
+                        eq.setBandLevel(i.toShort(), target.coerceIn(minLv, maxLv).toShort())
+                    }
+                }
+            } catch (_: Exception) {}
+            try {
+                activeBassBoost?.let { bb ->
+                    bb.enabled = eqEnabled && bassBoostStrength > 0
+                    if (bb.strengthSupported) {
+                        bb.setStrength(bassBoostStrength.coerceIn(0, 1000).toShort())
+                    }
+                }
+            } catch (_: Exception) {}
+            try {
+                activeVirtualizer?.let { vz ->
+                    vz.enabled = eqEnabled && virtualizerStrength > 0
+                    if (vz.strengthSupported) {
+                        vz.setStrength(virtualizerStrength.coerceIn(0, 1000).toShort())
+                    }
+                }
+            } catch (_: Exception) {}
+        }
+
         fun isPlaying(): Boolean = try { mediaPlayer?.isPlaying == true } catch (_: Exception) { false }
         fun positionMs(): Int = try { mediaPlayer?.currentPosition ?: 0 } catch (_: Exception) { 0 }
         fun durationMs(): Int = try { mediaPlayer?.duration ?: 0 } catch (_: Exception) { 0 }
@@ -70,6 +116,31 @@ class VoidAudioService : Service() {
     private var mediaSession: MediaSessionCompat? = null
     private var visualizer: Visualizer? = null
     private val mainHandler = Handler(Looper.getMainLooper())
+    private var fallbackTick = 0
+    private var fallbackRunning = false
+    private val fallbackFftRunnable = object : Runnable {
+        override fun run() {
+            if (!fallbackRunning) return
+            if (isPlaying()) {
+                fallbackTick++
+                val t = fallbackTick * 0.24
+                val bands = DoubleArray(BAND_COUNT)
+                for (i in 0 until BAND_COUNT) {
+                    val f = i.toDouble() / BAND_COUNT
+                    val bass = if (i < 8) 0.28 * (bassBoostStrength / 1000.0 + 0.6) else 0.0
+                    val w1 = 0.5 + 0.5 * sin(t * (1.2 + f * 3.1) + i * 0.42)
+                    val w2 = 0.5 + 0.5 * sin(t * (2.1 - f * 1.4) + i * 0.85)
+                    bands[i] = ((w1 * 0.55 + w2 * 0.45) * (0.85 - f * 0.35) + bass).coerceIn(0.08, 0.96)
+                }
+                fftBands = bands
+                notifyFft()
+            } else {
+                fftBands = DoubleArray(BAND_COUNT) { 0.04 }
+                notifyFft()
+            }
+            mainHandler.postDelayed(this, 60L)
+        }
+    }
     private val pauseAutoStopRunnable = Runnable {
         if (!isPlaying()) {
             stopPlayback()
@@ -171,13 +242,34 @@ class VoidAudioService : Service() {
     }
 
     private fun releaseVisualizer() {
+        fallbackRunning = false
+        mainHandler.removeCallbacks(fallbackFftRunnable)
         try {
             visualizer?.enabled = false
             visualizer?.release()
         } catch (_: Exception) {}
         visualizer = null
+        releaseAudioEffects()
         fftBands = DoubleArray(BAND_COUNT) { 0.04 }
         notifyFft()
+    }
+
+    private fun releaseAudioEffects() {
+        try { activeEqualizer?.release() } catch (_: Exception) {}
+        try { activeBassBoost?.release() } catch (_: Exception) {}
+        try { activeVirtualizer?.release() } catch (_: Exception) {}
+        activeEqualizer = null
+        activeBassBoost = null
+        activeVirtualizer = null
+    }
+
+    private fun attachAudioEffects(sessionId: Int) {
+        releaseAudioEffects()
+        if (sessionId <= 0) return
+        try { activeEqualizer = Equalizer(0, sessionId) } catch (_: Exception) { activeEqualizer = null }
+        try { activeBassBoost = BassBoost(0, sessionId) } catch (_: Exception) { activeBassBoost = null }
+        try { activeVirtualizer = Virtualizer(0, sessionId) } catch (_: Exception) { activeVirtualizer = null }
+        applyAudioEffects()
     }
 
     private fun notifyFft() {
@@ -188,7 +280,9 @@ class VoidAudioService : Service() {
 
     private fun attachVisualizer(sessionId: Int) {
         releaseVisualizer()
+        attachAudioEffects(sessionId)
         if (sessionId <= 0) return
+        var realVisOk = false
         try {
             val vis = Visualizer(sessionId)
             val range = Visualizer.getCaptureSizeRange()
@@ -208,7 +302,7 @@ class VoidAudioService : Service() {
                         val re = fft[bin * 2].toDouble()
                         val im = fft[bin * 2 + 1].toDouble()
                         val mag = hypot(re, im)
-                        bands[i] = (mag / 64.0).coerceIn(0.05, 1.0)
+                        bands[i] = (mag / 48.0).coerceIn(0.06, 1.0)
                     }
                     fftBands = bands
                     notifyFft()
@@ -216,8 +310,13 @@ class VoidAudioService : Service() {
             }, Visualizer.getMaxCaptureRate() / 2, false, true)
             vis.enabled = true
             visualizer = vis
+            realVisOk = true
         } catch (_: Exception) {
             visualizer = null
+        }
+        if (!realVisOk) {
+            fallbackRunning = true
+            mainHandler.post(fallbackFftRunnable)
         }
     }
 
@@ -243,6 +342,7 @@ class VoidAudioService : Service() {
                 attachVisualizer(it.audioSessionId)
                 updateMediaSessionMetadata(it.duration.toLong())
                 startForeground(NOTIF_ID, buildNotification())
+                VoidSoundPlayerWidget.updateAll(applicationContext)
             }
             setOnCompletionListener {
                 if (!isLoopingTrack) playNext()
@@ -285,6 +385,7 @@ class VoidAudioService : Service() {
         mediaPlayer = null
         currentPath = null
         stopForeground(STOP_FOREGROUND_REMOVE)
+        VoidSoundPlayerWidget.updateAll(applicationContext)
     }
 
     private fun createChannel() {
@@ -332,6 +433,7 @@ class VoidAudioService : Service() {
         updatePlaybackState()
         val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         nm.notify(NOTIF_ID, buildNotification())
+        VoidSoundPlayerWidget.updateAll(applicationContext)
     }
 
     private fun servicePending(action: String, reqCode: Int): PendingIntent {
