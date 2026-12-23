@@ -243,7 +243,7 @@ class MainActivity : FlutterFragmentActivity() {
                     ioScope.launch {
                         try {
                             val srcApk = File(applicationInfo.sourceDir)
-                            val outApk = File(cacheDir, "VoidSpace_v0.12.apk")
+                            val outApk = File(cacheDir, "VoidSpace_v0.12.1.apk")
                             srcApk.copyTo(outApk, overwrite = true)
                             withContext(Dispatchers.Main) {
                                 shareFilesExternal(listOf(outApk.absolutePath))
@@ -1198,22 +1198,7 @@ class MainActivity : FlutterFragmentActivity() {
     }
 
     private fun playIntroAudio() {
-        runOnUiThread {
-            try {
-                stopIntroAudio()
-                val mp = MediaPlayer.create(applicationContext, R.raw.twist_intro)
-                if (mp != null) {
-                    introPlayer = mp
-                    mp.setOnCompletionListener {
-                        try {
-                            it.release()
-                        } catch (_: Exception) {}
-                        if (introPlayer === it) introPlayer = null
-                    }
-                    mp.start()
-                }
-            } catch (_: Exception) {}
-        }
+        // Handled in Flutter via audioplayers (assets/twist_intro_audio.wav) per official 6.0s Tw1sT Intro kit.
     }
 
     private fun stopIntroAudio() {

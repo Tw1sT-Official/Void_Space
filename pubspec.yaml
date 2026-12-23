@@ -1,7 +1,7 @@
 name: void_space
 description: "Void Space - Classic File Explorer, Instant Local Transfer, Gesture Media & Reader Suite."
 publish_to: 'none'
-version: 0.12.0+15
+version: 0.12.1+16
 
 environment:
   sdk: ^3.13.7
@@ -18,6 +18,7 @@ dependencies:
   video_player: ^2.9.2
   permission_handler: ^11.3.1
   path_provider: ^2.1.5
+  audioplayers: ^6.1.0
 
 dev_dependencies:
   flutter_test:
@@ -29,3 +30,5 @@ flutter:
   assets:
     - assets/app_icon.png
     - assets/twist_logo.png
+    - assets/twist-logo-web.png
+    - assets/twist_intro_audio.wav
