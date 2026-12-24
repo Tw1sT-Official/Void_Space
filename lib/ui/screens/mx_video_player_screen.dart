@@ -76,6 +76,13 @@ class _MxVideoPlayerScreenState extends State<MxVideoPlayerScreen> {
   DateTime _lastLiveSeekAt = DateTime.fromMillisecondsSinceEpoch(0);
   bool _liveSeekInFlight = false;
 
+  // Playback Loop / Shuffle / Up Next Queue
+  int _loopMode = 0; // 0 = Off, 1 = Loop All, 2 = Loop 1
+  bool _shuffle = false;
+  final List<int> _shuffleDeck = [];
+  final List<String> _upNextQueue = [];
+  bool _autoAdvancing = false;
+
   // Live Non-Blocking Subtitle Studio
   bool _showSubtitleStudio = false;
   List<_SubCue> _subtitles = [];
@@ -311,9 +318,195 @@ class _MxVideoPlayerScreenState extends State<MxVideoPlayerScreen> {
     return '';
   }
 
+  void _rebuildShuffleDeck() {
+    _shuffleDeck.clear();
+    if (widget.playlist.length <= 1) return;
+    final idxs = [for (int i = 0; i < widget.playlist.length; i++) if (i != _currentIndex) i];
+    idxs.shuffle();
+    _shuffleDeck.addAll(idxs);
+  }
+
+  void _playNextVideo({bool autoAdvance = false}) {
+    if (_upNextQueue.isNotEmpty) {
+      final nextPath = _upNextQueue.removeAt(0);
+      final idx = widget.playlist.indexOf(nextPath);
+      if (idx >= 0) _currentIndex = idx;
+      _loadVideo(nextPath);
+      return;
+    }
+    if (widget.playlist.isEmpty) return;
+    if (_shuffle && widget.playlist.length > 1) {
+      if (_shuffleDeck.isEmpty) {
+        if (autoAdvance && _loopMode == 0) return;
+        _rebuildShuffleDeck();
+      }
+      if (_shuffleDeck.isNotEmpty) {
+        _currentIndex = _shuffleDeck.removeAt(0);
+        _loadVideo(_currentPath);
+      }
+      return;
+    }
+    if (_currentIndex + 1 < widget.playlist.length) {
+      _currentIndex++;
+      _loadVideo(_currentPath);
+    } else if (_loopMode == 1 || !autoAdvance) {
+      _currentIndex = 0;
+      _loadVideo(_currentPath);
+    }
+  }
+
+  void _playPrevVideo() {
+    if (widget.playlist.isEmpty) return;
+    _currentIndex = (_currentIndex - 1 + widget.playlist.length) % widget.playlist.length;
+    _loadVideo(_currentPath);
+  }
+
+  void _cycleLoopMode() {
+    setState(() => _loopMode = (_loopMode + 1) % 3);
+    final label = _loopMode == 0 ? 'Loop: Off' : (_loopMode == 1 ? 'Loop: All Videos' : 'Loop: 1 Video');
+    _flashHud(label, _loopMode == 2 ? Icons.repeat_one_rounded : Icons.repeat_rounded);
+  }
+
+  void _toggleShuffle() {
+    setState(() {
+      _shuffle = !_shuffle;
+      if (_shuffle) _rebuildShuffleDeck();
+    });
+    _flashHud(_shuffle ? 'Shuffle: On' : 'Shuffle: Off', Icons.shuffle_rounded);
+  }
+
+  void _showVideoListSheet() {
+    _hideTimer?.cancel();
+    final accent = widget.accentColor;
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: const Color(0xFF101018),
+      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(18))),
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setModal) => DefaultTabController(
+          length: 2,
+          child: SafeArea(
+            child: SizedBox(
+              height: MediaQuery.of(ctx).size.height * 0.64,
+              child: Column(
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 12, 12, 4),
+                    child: Row(
+                      children: [
+                        Icon(Icons.playlist_play_rounded, color: accent, size: 22),
+                        const SizedBox(width: 8),
+                        Expanded(child: Text('VIDEOS & QUEUE', style: TextStyle(color: accent, fontWeight: FontWeight.w900, fontSize: 13, letterSpacing: 1.2))),
+                        if (_upNextQueue.isNotEmpty)
+                          TextButton(
+                            onPressed: () {
+                              setState(() => _upNextQueue.clear());
+                              setModal(() {});
+                            },
+                            child: const Text('CLEAR QUEUE', style: TextStyle(color: Colors.white54, fontSize: 11)),
+                          ),
+                      ],
+                    ),
+                  ),
+                  TabBar(
+                    indicatorColor: accent,
+                    labelColor: accent,
+                    unselectedLabelColor: Colors.white54,
+                    tabs: [
+                      Tab(text: 'VIDEOS (${widget.playlist.length})'),
+                      Tab(text: 'QUEUE (${_upNextQueue.length})'),
+                    ],
+                  ),
+                  Expanded(
+                    child: TabBarView(
+                      children: [
+                        ListView.separated(
+                          itemCount: widget.playlist.length,
+                          separatorBuilder: (_, __) => const Divider(color: Colors.white10, height: 1),
+                          itemBuilder: (_, i) {
+                            final path = widget.playlist[i];
+                            final isNow = i == _currentIndex;
+                            return ListTile(
+                              dense: true,
+                              leading: isNow
+                                  ? Icon(Icons.play_arrow_rounded, color: accent, size: 22)
+                                  : Text('${i + 1}', style: const TextStyle(color: Colors.white38, fontSize: 11)),
+                              title: Text(p.basename(path), style: TextStyle(color: isNow ? accent : Colors.white, fontSize: 13, fontWeight: isNow ? FontWeight.bold : FontWeight.normal), overflow: TextOverflow.ellipsis),
+                              trailing: isNow
+                                  ? null
+                                  : IconButton(
+                                      tooltip: 'Add to Queue',
+                                      icon: Icon(Icons.add_to_queue_rounded, color: accent, size: 19),
+                                      onPressed: () {
+                                        setState(() => _upNextQueue.add(path));
+                                        setModal(() {});
+                                        _flashHud('Queued: ${p.basename(path)}', Icons.playlist_add_check_rounded);
+                                      },
+                                    ),
+                              onTap: () {
+                                Navigator.pop(ctx);
+                                _currentIndex = i;
+                                _loadVideo(path);
+                              },
+                            );
+                          },
+                        ),
+                        _upNextQueue.isEmpty
+                            ? const Center(child: Text('Queue is empty.\nTap the queue icon on any video to add it.', textAlign: TextAlign.center, style: TextStyle(color: Colors.white54, fontSize: 12)))
+                            : ListView.separated(
+                                itemCount: _upNextQueue.length,
+                                separatorBuilder: (_, __) => const Divider(color: Colors.white10, height: 1),
+                                itemBuilder: (_, i) {
+                                  final path = _upNextQueue[i];
+                                  return ListTile(
+                                    dense: true,
+                                    leading: Text('${i + 1}', style: TextStyle(color: accent, fontWeight: FontWeight.bold)),
+                                    title: Text(p.basename(path), style: const TextStyle(color: Colors.white, fontSize: 13), overflow: TextOverflow.ellipsis),
+                                    trailing: IconButton(
+                                      icon: const Icon(Icons.close, color: Colors.white38, size: 18),
+                                      onPressed: () {
+                                        setState(() => _upNextQueue.removeAt(i));
+                                        setModal(() {});
+                                      },
+                                    ),
+                                    onTap: () {
+                                      Navigator.pop(ctx);
+                                      _upNextQueue.removeAt(i);
+                                      final idx = widget.playlist.indexOf(path);
+                                      if (idx >= 0) _currentIndex = idx;
+                                      _loadVideo(path);
+                                    },
+                                  );
+                                },
+                              ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
   void _onTick() {
-    final playing = _controller?.value.isPlaying ?? false;
-    _syncPauseAutoStop(playing);
+    final c = _controller;
+    if (c == null) return;
+    final v = c.value;
+    _syncPauseAutoStop(v.isPlaying);
+    if (v.isInitialized && v.duration > Duration.zero && v.position >= v.duration - const Duration(milliseconds: 250) && !v.isPlaying && !_autoAdvancing) {
+      if (_loopMode == 2) {
+        _autoAdvancing = true;
+        c.seekTo(Duration.zero).then((_) => c.play()).whenComplete(() => _autoAdvancing = false);
+      } else if (_loopMode == 1 || _upNextQueue.isNotEmpty || _shuffle || _currentIndex < widget.playlist.length - 1) {
+        _autoAdvancing = true;
+        _playNextVideo(autoAdvance: true);
+        Future.delayed(const Duration(milliseconds: 600), () => _autoAdvancing = false);
+      }
+    }
     if (mounted) setState(() {});
   }
 
@@ -1255,22 +1448,36 @@ class _MxVideoPlayerScreenState extends State<MxVideoPlayerScreen> {
                 Row(
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
-                    IconButton(
-                      icon: const Icon(Icons.lock_open_rounded, color: Colors.white70, size: 20),
-                      onPressed: () => setState(() => _isLocked = true),
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        IconButton(
+                          icon: const Icon(Icons.lock_open_rounded, color: Colors.white70, size: 20),
+                          onPressed: () => setState(() => _isLocked = true),
+                        ),
+                        IconButton(
+                          tooltip: _loopMode == 0 ? 'Loop: Off' : (_loopMode == 1 ? 'Loop: All' : 'Loop: 1'),
+                          icon: Icon(
+                            _loopMode == 2 ? Icons.repeat_one_rounded : Icons.repeat_rounded,
+                            color: _loopMode > 0 ? widget.accentColor : Colors.white70,
+                            size: 20,
+                          ),
+                          onPressed: _cycleLoopMode,
+                        ),
+                        IconButton(
+                          tooltip: _shuffle ? 'Shuffle: On' : 'Shuffle: Off',
+                          icon: Icon(Icons.shuffle_rounded, color: _shuffle ? widget.accentColor : Colors.white70, size: 20),
+                          onPressed: _toggleShuffle,
+                        ),
+                      ],
                     ),
                     Row(
                       children: [
                         IconButton(
                           icon: const Icon(Icons.skip_previous_rounded, color: Colors.white, size: 30),
-                          onPressed: _currentIndex > 0
-                              ? () {
-                                  _currentIndex--;
-                                  _loadVideo(_currentPath);
-                                }
-                              : null,
+                          onPressed: widget.playlist.length > 1 ? _playPrevVideo : null,
                         ),
-                        const SizedBox(width: 14),
+                        const SizedBox(width: 10),
                         IconButton(
                           style: IconButton.styleFrom(backgroundColor: widget.accentColor, padding: const EdgeInsets.all(11)),
                           icon: Icon((val?.isPlaying ?? false) ? Icons.pause_rounded : Icons.play_arrow_rounded, color: Colors.white, size: 30),
@@ -1282,25 +1489,35 @@ class _MxVideoPlayerScreenState extends State<MxVideoPlayerScreen> {
                                   setState(() {});
                                 },
                         ),
-                        const SizedBox(width: 14),
+                        const SizedBox(width: 10),
                         IconButton(
                           icon: const Icon(Icons.skip_next_rounded, color: Colors.white, size: 30),
-                          onPressed: _currentIndex < widget.playlist.length - 1
-                              ? () {
-                                  _currentIndex++;
-                                  _loadVideo(_currentPath);
-                                }
-                              : null,
+                          onPressed: (widget.playlist.length > 1 || _upNextQueue.isNotEmpty) ? () => _playNextVideo() : null,
                         ),
                       ],
                     ),
-                    IconButton(
-                      icon: const Icon(Icons.subtitles_rounded, color: Colors.white70, size: 20),
-                      tooltip: 'Subtitle Studio',
-                      onPressed: () => setState(() {
-                        _showSubtitleStudio = true;
-                        _showControls = false;
-                      }),
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        IconButton(
+                          tooltip: 'Video List & Queue',
+                          icon: Badge(
+                            isLabelVisible: _upNextQueue.isNotEmpty,
+                            label: Text('${_upNextQueue.length}'),
+                            backgroundColor: widget.accentColor,
+                            child: const Icon(Icons.queue_music_rounded, color: Colors.white70, size: 20),
+                          ),
+                          onPressed: _showVideoListSheet,
+                        ),
+                        IconButton(
+                          icon: const Icon(Icons.subtitles_rounded, color: Colors.white70, size: 20),
+                          tooltip: 'Subtitle Studio',
+                          onPressed: () => setState(() {
+                            _showSubtitleStudio = true;
+                            _showControls = false;
+                          }),
+                        ),
+                      ],
                     ),
                   ],
                 ),

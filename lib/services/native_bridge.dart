@@ -462,9 +462,24 @@ class NativeBridge {
     try { await _channel.invokeMethod('audioStop'); } catch (_) {}
   }
 
-  static Future<void> audioSetModes({required bool loop, required bool shuffle}) async {
+  static Future<void> audioSetModes({bool loop = false, int? loopMode, required bool shuffle}) async {
     if (!Platform.isAndroid) return;
-    try { await _channel.invokeMethod('audioSetModes', {'loop': loop, 'shuffle': shuffle}); } catch (_) {}
+    try {
+      await _channel.invokeMethod('audioSetModes', {
+        'loop': loop || (loopMode ?? 0) > 0,
+        'loopMode': loopMode ?? (loop ? 2 : 0),
+        'shuffle': shuffle,
+      });
+    } catch (_) {}
+  }
+
+  static Future<String?> audioGetEmbeddedArt(String path) async {
+    if (!Platform.isAndroid) return null;
+    try {
+      return await _channel.invokeMethod<String>('audioGetEmbeddedArt', {'path': path});
+    } catch (_) {
+      return null;
+    }
   }
 
   static Future<void> audioAddToQueue(String path, {bool playNext = false}) async {

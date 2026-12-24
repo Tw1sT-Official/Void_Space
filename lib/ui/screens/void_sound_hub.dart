@@ -35,7 +35,7 @@ class _VoidSoundHubState extends State<VoidSoundHub> with SingleTickerProviderSt
   @override
   void initState() {
     super.initState();
-    _tabCtrl = TabController(length: 3, vsync: this);
+    _tabCtrl = TabController(length: 4, vsync: this);
     widget.state.addListener(_onUpdate);
     _requestNotifPermission();
     _loadFast(force: false);
@@ -210,6 +210,11 @@ class _VoidSoundHubState extends State<VoidSoundHub> with SingleTickerProviderSt
     final hasLast = widget.state.lastAudioPath != null && File(widget.state.lastAudioPath!).existsSync();
     final filtered = _filteredTracks;
     final favs = filtered.where((t) => widget.state.favoriteAudioPaths.contains(t.path)).toList();
+    final byPath = {for (final t in filtered) t.path: t};
+    final recents = widget.state.recentAudioPaths
+        .where((path) => byPath.containsKey(path))
+        .map((path) => byPath[path]!)
+        .toList();
 
     return VoidSubsystemShell(
       state: widget.state,
@@ -303,8 +308,9 @@ class _VoidSoundHubState extends State<VoidSoundHub> with SingleTickerProviderSt
                 unselectedLabelColor: Colors.white54,
                 tabs: const [
                   Tab(text: 'ALL'),
-                  Tab(text: 'FOLDERS'),
+                  Tab(text: 'RECENT'),
                   Tab(text: 'FAVORITES'),
+                  Tab(text: 'ALBUMS'),
                 ],
               )
             : null,
@@ -320,7 +326,16 @@ class _VoidSoundHubState extends State<VoidSoundHub> with SingleTickerProviderSt
                         controller: _tabCtrl,
                         children: [
                           RefreshIndicator(color: accent, onRefresh: () => _loadFast(force: true), child: _buildTrackList(filtered, accent)),
-                          RefreshIndicator(color: accent, onRefresh: () => _loadFast(force: true), child: _buildFolderList(filtered, accent)),
+                          RefreshIndicator(
+                            color: accent,
+                            onRefresh: () => _loadFast(force: true),
+                            child: recents.isEmpty
+                                ? ListView(
+                                    physics: const AlwaysScrollableScrollPhysics(),
+                                    children: const [SizedBox(height: 180), Center(child: Text('No recently played tracks yet.', style: TextStyle(color: Colors.white54)))],
+                                  )
+                                : _buildTrackList(recents, accent),
+                          ),
                           RefreshIndicator(
                             color: accent,
                             onRefresh: () => _loadFast(force: true),
@@ -331,6 +346,7 @@ class _VoidSoundHubState extends State<VoidSoundHub> with SingleTickerProviderSt
                                   )
                                 : _buildTrackList(favs, accent),
                           ),
+                          RefreshIndicator(color: accent, onRefresh: () => _loadFast(force: true), child: _buildFolderList(filtered, accent)),
                         ],
                       ),
           ),

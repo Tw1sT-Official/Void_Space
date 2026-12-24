@@ -119,7 +119,7 @@ class _VoidSidebarState extends State<VoidSidebar> {
                       borderRadius: BorderRadius.circular(6),
                       border: Border.all(color: accent.withOpacity(0.5)),
                     ),
-                    child: Text('v0.12.1', style: TextStyle(color: accent, fontSize: 10, fontWeight: FontWeight.bold)),
+                    child: Text('v0.13', style: TextStyle(color: accent, fontSize: 10, fontWeight: FontWeight.bold)),
                   ),
                 ],
               ),

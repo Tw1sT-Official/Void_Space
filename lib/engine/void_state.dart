@@ -94,6 +94,7 @@ class VoidState extends ChangeNotifier {
   List<String> bookmarks = [];
   List<RecycledItem> recycledItems = [];
   List<String> favoriteAudioPaths = [];
+  List<String> recentAudioPaths = [];
 
   // Instant MediaStore Caches (Zero lag on opening Void Vision & Void Sound)
   List<FileEntry>? _cachedVideos;
@@ -351,6 +352,7 @@ class VoidState extends ChangeNotifier {
 
     bookmarks = prefs.getStringList('bookmarks') ?? [];
     favoriteAudioPaths = prefs.getStringList('favoriteAudioPaths') ?? [];
+    recentAudioPaths = prefs.getStringList('recentAudioPaths') ?? [];
     voidNoteText = prefs.getString('voidNoteText') ?? '';
     _recentTrackedPaths = prefs.getStringList('recentTrackedPaths') ?? [];
 
@@ -474,6 +476,7 @@ class VoidState extends ChangeNotifier {
 
     await prefs.setStringList('bookmarks', bookmarks);
     await prefs.setStringList('favoriteAudioPaths', favoriteAudioPaths);
+    await prefs.setStringList('recentAudioPaths', recentAudioPaths);
     await prefs.setString('sidebarSections', jsonEncode(sidebarSections));
     await prefs.setString(
       'customFolderIcons',
@@ -762,8 +765,16 @@ class VoidState extends ChangeNotifier {
   }
 
   void saveAudioResume(String path, int posMs) {
+    final isNewTrack = lastAudioPath != path;
     lastAudioPath = path;
     lastAudioPosMs = posMs;
+    if (isNewTrack || recentAudioPaths.isEmpty || recentAudioPaths.first != path) {
+      recentAudioPaths.remove(path);
+      recentAudioPaths.insert(0, path);
+      if (recentAudioPaths.length > 50) {
+        recentAudioPaths.removeLast();
+      }
+    }
     _savePrefs();
     notifyListeners();
   }

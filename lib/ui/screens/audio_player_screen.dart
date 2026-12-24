@@ -41,8 +41,13 @@ class _AudioPlayerScreenState extends State<AudioPlayerScreen> with SingleTicker
   int _posMs = 0;
   int _durMs = 1;
   String _currentPath = '';
-  bool _loop = false;
+  int _loopMode = 0; // 0 = No Loop, 1 = Loop All, 2 = Loop 1 File
   bool _shuffle = false;
+  int _queueSize = 0;
+  List<String> _activePlaylist = [];
+  List<String> _playedHistory = [];
+  String? _embeddedArtPath;
+  String? _embeddedArtForTrack;
   Timer? _sleepTimer;
   int _sleepRemainingSec = 0;
 
@@ -147,16 +152,178 @@ class _AudioPlayerScreenState extends State<AudioPlayerScreen> with SingleTicker
 
     if (path.isNotEmpty) {
       widget.state?.saveAudioResume(path, pos);
+      if (_embeddedArtForTrack != path) {
+        _embeddedArtForTrack = path;
+        _embeddedArtPath = null;
+        NativeBridge.audioGetEmbeddedArt(path).then((art) {
+          if (mounted && _currentPath == path && art != null && art.isNotEmpty) {
+            setState(() => _embeddedArtPath = art);
+          }
+        });
+      }
     }
+
+    final pl = (st['playlist'] as List?)?.map((e) => e.toString()).toList();
+    final hist = (st['playedHistory'] as List?)?.map((e) => e.toString()).toList();
 
     setState(() {
       _currentPath = path;
       _posMs = pos;
       _durMs = dur > 0 ? dur : 1;
       _isPlaying = playing;
-      _loop = (st['loop'] as bool?) ?? _loop;
+      _loopMode = (st['loopMode'] as num?)?.toInt() ?? _loopMode;
       _shuffle = (st['shuffle'] as bool?) ?? _shuffle;
+      _queueSize = (st['queueSize'] as num?)?.toInt() ?? _queueSize;
+      if (pl != null && pl.isNotEmpty) _activePlaylist = pl;
+      if (hist != null) _playedHistory = hist;
     });
+  }
+
+  Future<void> _cycleLoopMode() async {
+    final next = (_loopMode + 1) % 3;
+    setState(() => _loopMode = next);
+    await NativeBridge.audioSetModes(loopMode: next, shuffle: _shuffle);
+    if (!mounted) return;
+    final label = next == 0 ? 'Loop: Off' : (next == 1 ? 'Loop: All Files' : 'Loop: 1 File');
+    ScaffoldMessenger.of(context).clearSnackBars();
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(label), duration: const Duration(milliseconds: 900)));
+  }
+
+  Future<void> _showQueueAndPlaylistSheet() async {
+    final accent = widget.accentColor;
+    var queue = await NativeBridge.audioGetQueue();
+    final playlist = _activePlaylist.isNotEmpty ? _activePlaylist : widget.playlist;
+    final played = _playedHistory;
+    if (!mounted) return;
+
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: const Color(0xFF101018),
+      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(18))),
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setModal) => DefaultTabController(
+          length: 3,
+          child: SafeArea(
+            child: SizedBox(
+              height: MediaQuery.of(ctx).size.height * 0.62,
+              child: Column(
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 12, 12, 4),
+                    child: Row(
+                      children: [
+                        Icon(Icons.queue_music_rounded, color: accent, size: 20),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text('QUEUE & PLAYLIST', style: TextStyle(color: accent, fontWeight: FontWeight.w900, fontSize: 13, letterSpacing: 1.2)),
+                        ),
+                        if (queue.isNotEmpty)
+                          TextButton(
+                            onPressed: () async {
+                              await NativeBridge.audioClearQueue();
+                              queue = [];
+                              setModal(() {});
+                              _syncStatus();
+                            },
+                            child: const Text('CLEAR QUEUE', style: TextStyle(color: Colors.white54, fontSize: 11)),
+                          ),
+                      ],
+                    ),
+                  ),
+                  TabBar(
+                    indicatorColor: accent,
+                    labelColor: accent,
+                    unselectedLabelColor: Colors.white54,
+                    tabs: [
+                      Tab(text: 'QUEUE (${queue.length})'),
+                      Tab(text: 'PLAYED (${played.length})'),
+                      Tab(text: 'LIST (${playlist.length})'),
+                    ],
+                  ),
+                  Expanded(
+                    child: TabBarView(
+                      children: [
+                        // Queue
+                        queue.isEmpty
+                            ? const Center(child: Text('No queued songs yet.\nTap ⋮ on a song in Void Sound to queue it.', textAlign: TextAlign.center, style: TextStyle(color: Colors.white54, fontSize: 12)))
+                            : ListView.separated(
+                                itemCount: queue.length,
+                                separatorBuilder: (_, __) => const Divider(color: Colors.white10, height: 1),
+                                itemBuilder: (_, i) => ListTile(
+                                  dense: true,
+                                  leading: Text('${i + 1}', style: TextStyle(color: accent, fontWeight: FontWeight.bold)),
+                                  title: Text(p.basenameWithoutExtension(queue[i]), style: const TextStyle(color: Colors.white, fontSize: 13), overflow: TextOverflow.ellipsis),
+                                  trailing: IconButton(
+                                    icon: const Icon(Icons.close, color: Colors.white38, size: 18),
+                                    onPressed: () async {
+                                      await NativeBridge.audioRemoveFromQueue(i);
+                                      queue = await NativeBridge.audioGetQueue();
+                                      setModal(() {});
+                                      _syncStatus();
+                                    },
+                                  ),
+                                ),
+                              ),
+                        // Played History
+                        played.isEmpty
+                            ? const Center(child: Text('No played songs yet.', style: TextStyle(color: Colors.white54, fontSize: 12)))
+                            : ListView.separated(
+                                itemCount: played.length,
+                                separatorBuilder: (_, __) => const Divider(color: Colors.white10, height: 1),
+                                itemBuilder: (_, i) {
+                                  final track = played[i];
+                                  final isNow = track == _currentPath;
+                                  return ListTile(
+                                    dense: true,
+                                    leading: Icon(isNow ? Icons.graphic_eq_rounded : Icons.history_rounded, color: isNow ? accent : Colors.white38, size: 19),
+                                    title: Text(p.basenameWithoutExtension(track), style: TextStyle(color: isNow ? accent : Colors.white, fontSize: 13, fontWeight: isNow ? FontWeight.bold : FontWeight.normal), overflow: TextOverflow.ellipsis),
+                                    onTap: () async {
+                                      Navigator.pop(ctx);
+                                      final idx = playlist.indexOf(track);
+                                      if (idx >= 0) {
+                                        await NativeBridge.audioPlay(playlist, idx);
+                                      } else {
+                                        await NativeBridge.audioPlay([track], 0);
+                                      }
+                                      await _syncStatus();
+                                    },
+                                  );
+                                },
+                              ),
+                        // Full Active Playlist
+                        playlist.isEmpty
+                            ? const Center(child: Text('Playlist is empty.', style: TextStyle(color: Colors.white54, fontSize: 12)))
+                            : ListView.separated(
+                                itemCount: playlist.length,
+                                separatorBuilder: (_, __) => const Divider(color: Colors.white10, height: 1),
+                                itemBuilder: (_, i) {
+                                  final track = playlist[i];
+                                  final isNow = track == _currentPath;
+                                  return ListTile(
+                                    dense: true,
+                                    leading: isNow
+                                        ? Icon(Icons.play_arrow_rounded, color: accent, size: 20)
+                                        : Text('${i + 1}', style: const TextStyle(color: Colors.white38, fontSize: 11)),
+                                    title: Text(p.basenameWithoutExtension(track), style: TextStyle(color: isNow ? accent : Colors.white, fontSize: 13, fontWeight: isNow ? FontWeight.bold : FontWeight.normal), overflow: TextOverflow.ellipsis),
+                                    onTap: () async {
+                                      Navigator.pop(ctx);
+                                      await NativeBridge.audioPlay(playlist, i);
+                                      await _syncStatus();
+                                    },
+                                  );
+                                },
+                              ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
   }
 
   @override
@@ -831,43 +998,113 @@ class _AudioPlayerScreenState extends State<AudioPlayerScreen> with SingleTicker
                 ),
               ),
               const SizedBox(height: 6),
+              // Row above main controls: Loop (Off / All / 1), Shuffle, Queue & Playlist, Favorite, Stop
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                decoration: BoxDecoration(
+                  color: const Color(0xFF101018),
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(color: Colors.white10),
+                ),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                  children: [
+                    // 3-state Loop button with explicit badge (Off / ALL / 1)
+                    InkWell(
+                      borderRadius: BorderRadius.circular(10),
+                      onTap: _cycleLoopMode,
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(
+                              _loopMode == 2 ? Icons.repeat_one_rounded : Icons.repeat_rounded,
+                              color: _loopMode > 0 ? accent : Colors.white54,
+                              size: 21,
+                            ),
+                            if (_loopMode > 0) ...[
+                              const SizedBox(width: 2),
+                              Text(
+                                _loopMode == 1 ? 'ALL' : '1',
+                                style: TextStyle(color: accent, fontSize: 10, fontWeight: FontWeight.w900),
+                              ),
+                            ],
+                          ],
+                        ),
+                      ),
+                    ),
+                    // True Non-Repeating Shuffle
+                    IconButton(
+                      tooltip: _shuffle ? 'Shuffle: On (All tracks before repeat)' : 'Shuffle: Off',
+                      icon: Icon(Icons.shuffle_rounded, color: _shuffle ? accent : Colors.white54, size: 21),
+                      onPressed: () {
+                        setState(() => _shuffle = !_shuffle);
+                        NativeBridge.audioSetModes(loopMode: _loopMode, shuffle: _shuffle);
+                      },
+                    ),
+                    // Queue & Playlist Sheet
+                    IconButton(
+                      tooltip: 'Queue, Played & Playlist',
+                      icon: Badge(
+                        isLabelVisible: _queueSize > 0,
+                        label: Text('$_queueSize'),
+                        backgroundColor: accent,
+                        child: const Icon(Icons.queue_music_rounded, color: Colors.white70, size: 21),
+                      ),
+                      onPressed: _showQueueAndPlaylistSheet,
+                    ),
+                    // Favorite toggle
+                    Builder(builder: (_) {
+                      final isFav = widget.state?.favoriteAudioPaths.contains(_currentPath) ?? false;
+                      return IconButton(
+                        tooltip: isFav ? 'Remove Favorite' : 'Add to Favorites',
+                        icon: Icon(isFav ? Icons.favorite_rounded : Icons.favorite_border_rounded, color: isFav ? accent : Colors.white54, size: 21),
+                        onPressed: () {
+                          widget.state?.toggleFavoriteAudio(_currentPath);
+                          setState(() {});
+                        },
+                      );
+                    }),
+                    // Stop Playback
+                    IconButton(
+                      tooltip: 'Stop Playback',
+                      icon: const Icon(Icons.stop_circle_outlined, color: Colors.redAccent, size: 21),
+                      onPressed: () async {
+                        await NativeBridge.audioStop();
+                        if (mounted) Navigator.pop(context);
+                      },
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 10),
+              // Main Transport Controls
               Row(
-                mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                mainAxisAlignment: MainAxisAlignment.center,
                 children: [
                   IconButton(
-                    icon: Icon(Icons.shuffle_rounded, color: _shuffle ? accent : Colors.white54, size: 22),
-                    onPressed: () {
-                      setState(() => _shuffle = !_shuffle);
-                      NativeBridge.audioSetModes(loop: _loop, shuffle: _shuffle);
-                    },
-                  ),
-                  IconButton(
-                    icon: const Icon(Icons.skip_previous_rounded, color: Colors.white, size: 32),
+                    icon: const Icon(Icons.skip_previous_rounded, color: Colors.white, size: 36),
                     onPressed: () async {
                       await NativeBridge.audioPrev();
                       await _syncStatus();
                     },
                   ),
+                  const SizedBox(width: 24),
                   IconButton(
-                    style: IconButton.styleFrom(backgroundColor: accent, padding: const EdgeInsets.all(15)),
-                    icon: Icon(_isPlaying ? Icons.pause_rounded : Icons.play_arrow_rounded, color: Colors.white, size: 30),
+                    style: IconButton.styleFrom(backgroundColor: accent, padding: const EdgeInsets.all(16)),
+                    icon: Icon(_isPlaying ? Icons.pause_rounded : Icons.play_arrow_rounded, color: Colors.white, size: 32),
                     onPressed: () async {
                       await NativeBridge.audioToggle();
                       await _syncStatus();
                     },
                   ),
+                  const SizedBox(width: 24),
                   IconButton(
-                    icon: const Icon(Icons.skip_next_rounded, color: Colors.white, size: 32),
+                    icon: const Icon(Icons.skip_next_rounded, color: Colors.white, size: 36),
                     onPressed: () async {
                       await NativeBridge.audioNext();
                       await _syncStatus();
-                    },
-                  ),
-                  IconButton(
-                    icon: Icon(Icons.repeat_rounded, color: _loop ? accent : Colors.white54, size: 22),
-                    onPressed: () {
-                      setState(() => _loop = !_loop);
-                      NativeBridge.audioSetModes(loop: _loop, shuffle: _shuffle);
                     },
                   ),
                 ],
@@ -933,6 +1170,7 @@ class _AudioPlayerScreenState extends State<AudioPlayerScreen> with SingleTicker
 
   Widget _buildVisualizer(Color accent) {
     final customArt = widget.state?.getAlbumArt(_currentPath);
+    final artPath = customArt ?? ((_embeddedArtPath != null && File(_embeddedArtPath!).existsSync()) ? _embeddedArtPath : null);
     switch (_visMode) {
       case 0:
         return SizedBox(
@@ -950,9 +1188,15 @@ class _AudioPlayerScreenState extends State<AudioPlayerScreen> with SingleTicker
               alignment: Alignment.center,
               children: [
                 SizedBox.expand(child: CustomPaint(painter: _VinylDiscPainter(accent: accent))),
-                if (customArt != null)
+                if (artPath != null)
                   ClipOval(
-                    child: Image.file(File(customArt), width: 78, height: 78, fit: BoxFit.cover),
+                    child: Image.file(
+                      File(artPath),
+                      width: 80,
+                      height: 80,
+                      fit: BoxFit.cover,
+                      errorBuilder: (_, __, ___) => const SizedBox.shrink(),
+                    ),
                   ),
               ],
             ),
@@ -975,8 +1219,8 @@ class _AudioPlayerScreenState extends State<AudioPlayerScreen> with SingleTicker
             border: Border.all(color: accent, width: 2),
           ),
           clipBehavior: Clip.antiAlias,
-          child: customArt != null
-              ? Image.file(File(customArt), fit: BoxFit.cover)
+          child: artPath != null
+              ? Image.file(File(artPath), fit: BoxFit.cover, errorBuilder: (_, __, ___) => const Center(child: Icon(Icons.music_note_rounded, color: Colors.white, size: 88)))
               : const Center(child: Icon(Icons.music_note_rounded, color: Colors.white, size: 88)),
         );
     }

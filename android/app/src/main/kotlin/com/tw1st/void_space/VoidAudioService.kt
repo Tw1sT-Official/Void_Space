@@ -8,6 +8,8 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.media.AudioAttributes
+import android.media.AudioFocusRequest
+import android.media.AudioManager
 import android.media.MediaPlayer
 import android.media.audiofx.BassBoost
 import android.media.audiofx.Equalizer
@@ -43,10 +45,33 @@ class VoidAudioService : Service() {
         @Volatile var currentTitle: String = "Void Sound"
         @Volatile var playlist: MutableList<String> = mutableListOf()
         @Volatile var upNextQueue: MutableList<String> = mutableListOf()
+        @Volatile var playedHistory: MutableList<String> = mutableListOf()
+        @Volatile private var shuffleDeck: MutableList<Int> = mutableListOf()
         @Volatile var currentIndex: Int = 0
-        @Volatile var isLoopingTrack: Boolean = false
+        // 0 = No Loop, 1 = Loop All, 2 = Loop 1 File
+        @Volatile var loopMode: Int = 0
         @Volatile var isShuffleOn: Boolean = false
         @Volatile var mediaPlayer: MediaPlayer? = null
+
+        fun rebuildShuffleDeck(excludeIndex: Int = currentIndex) {
+            synchronized(shuffleDeck) {
+                shuffleDeck.clear()
+                if (playlist.size <= 1) return
+                val indices = playlist.indices.filter { it != excludeIndex }.toMutableList()
+                indices.shuffle()
+                shuffleDeck.addAll(indices)
+            }
+        }
+
+        fun recordPlayed(path: String) {
+            synchronized(playedHistory) {
+                playedHistory.remove(path)
+                playedHistory.add(0, path)
+                if (playedHistory.size > 50) {
+                    playedHistory.removeAt(playedHistory.lastIndex)
+                }
+            }
+        }
         @Volatile var fftBands: DoubleArray = DoubleArray(BAND_COUNT) { 0.04 }
         @Volatile var onFftListener: ((List<Double>) -> Unit)? = null
 
@@ -154,6 +179,8 @@ class VoidAudioService : Service() {
         super.onCreate()
         createChannel()
         mediaSession = MediaSessionCompat(this, "VoidSoundSession").apply {
+            // Ensure hardware volume buttons adjust music stream smoothly even while screen is locked
+            setPlaybackToLocal(AudioManager.STREAM_MUSIC)
             setCallback(object : MediaSessionCompat.Callback() {
                 override fun onPlay() {
                     mediaPlayer?.let {
@@ -208,6 +235,7 @@ class VoidAudioService : Service() {
                 val seekPos = intent.getIntExtra("seekMs", 0)
                 if (playlist.isNotEmpty()) {
                     currentIndex = idx.coerceIn(0, playlist.size - 1)
+                    if (isShuffleOn) rebuildShuffleDeck(currentIndex)
                     playTrack(playlist[currentIndex], seekPos)
                 }
             }
@@ -320,12 +348,36 @@ class VoidAudioService : Service() {
         }
     }
 
+    private fun requestMusicAudioFocus() {
+        try {
+            val am = getSystemService(Context.AUDIO_SERVICE) as AudioManager
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                val req = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
+                    .setAudioAttributes(
+                        AudioAttributes.Builder()
+                            .setUsage(AudioAttributes.USAGE_MEDIA)
+                            .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                            .build()
+                    )
+                    .setAcceptsDelayedFocusGain(true)
+                    .setOnAudioFocusChangeListener { }
+                    .build()
+                am.requestAudioFocus(req)
+            } else {
+                @Suppress("DEPRECATION")
+                am.requestAudioFocus(null, AudioManager.STREAM_MUSIC, AudioManager.AUDIOFOCUS_GAIN)
+            }
+        } catch (_: Exception) {}
+    }
+
     private fun playTrack(path: String, seekMs: Int = 0) {
         cancelPauseAutoStop()
         releaseVisualizer()
+        requestMusicAudioFocus()
         try { mediaPlayer?.release() } catch (_: Exception) {}
         currentPath = path
         currentTitle = File(path).nameWithoutExtension
+        recordPlayed(path)
 
         val mp = MediaPlayer().apply {
             setAudioAttributes(
@@ -335,7 +387,7 @@ class VoidAudioService : Service() {
                     .build()
             )
             setDataSource(path)
-            isLooping = isLoopingTrack
+            isLooping = (loopMode == 2)
             setOnPreparedListener {
                 if (seekMs > 0 && seekMs < it.duration) it.seekTo(seekMs)
                 it.start()
@@ -345,14 +397,14 @@ class VoidAudioService : Service() {
                 VoidSoundPlayerWidget.updateAll(applicationContext)
             }
             setOnCompletionListener {
-                if (!isLoopingTrack) playNext()
+                if (loopMode != 2) playNext(autoAdvance = true)
             }
             prepareAsync()
         }
         mediaPlayer = mp
     }
 
-    private fun playNext() {
+    private fun playNext(autoAdvance: Boolean = false) {
         val queued = synchronized(upNextQueue) {
             if (upNextQueue.isNotEmpty()) upNextQueue.removeAt(0) else null
         }
@@ -361,12 +413,30 @@ class VoidAudioService : Service() {
             return
         }
         if (playlist.isEmpty()) return
-        currentIndex = if (isShuffleOn && playlist.size > 1) {
-            playlist.indices.random()
-        } else {
-            (currentIndex + 1) % playlist.size
+        if (isShuffleOn && playlist.size > 1) {
+            val nextIdx = synchronized(shuffleDeck) {
+                if (shuffleDeck.isEmpty()) {
+                    if (autoAdvance && loopMode == 0) return@synchronized -1
+                    rebuildShuffleDeck(currentIndex)
+                }
+                if (shuffleDeck.isNotEmpty()) shuffleDeck.removeAt(0) else -1
+            }
+            if (nextIdx >= 0 && nextIdx in playlist.indices) {
+                currentIndex = nextIdx
+                playTrack(playlist[currentIndex])
+            }
+            return
         }
-        playTrack(playlist[currentIndex])
+        if (currentIndex + 1 < playlist.size) {
+            currentIndex += 1
+            playTrack(playlist[currentIndex])
+        } else if (loopMode == 1 || !autoAdvance) {
+            currentIndex = 0
+            playTrack(playlist[currentIndex])
+        } else {
+            // Reached end of playlist with Loop Off
+            updateMediaStateAndNotif()
+        }
     }
 
     private fun playPrev() {

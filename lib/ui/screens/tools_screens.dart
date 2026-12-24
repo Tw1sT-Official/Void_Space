@@ -7,6 +7,7 @@ import '../../models/void_models.dart';
 import '../../services/native_bridge.dart';
 import '../widgets/apk_icon_box.dart';
 import '../widgets/void_subsystem_shell.dart';
+import 'void_vision_hub.dart';
 
 // ==================== STORAGE ANALYZER ====================
 class StorageAnalyzerScreen extends StatefulWidget {
@@ -556,6 +557,10 @@ class _FileCollectionScreenState extends State<FileCollectionScreen> {
   @override
   void initState() {
     super.initState();
+    final t = widget.title.toLowerCase();
+    if (t.contains('image') || t.contains('video')) {
+      _gridMode = true;
+    }
     _load();
   }
 
@@ -709,11 +714,16 @@ class _FileCollectionScreenState extends State<FileCollectionScreen> {
                                           child: e.category == FileCategory.image
                                               ? ClipRRect(
                                                   borderRadius: BorderRadius.circular(7),
-                                                  child: Image.file(File(e.path), fit: BoxFit.cover, width: double.infinity, cacheWidth: 200, errorBuilder: (_, __, ___) => Icon(Icons.image_rounded, color: accent)),
+                                                  child: Image.file(File(e.path), fit: BoxFit.cover, width: double.infinity, cacheWidth: 220, errorBuilder: (_, __, ___) => Icon(Icons.image_rounded, color: accent)),
                                                 )
-                                              : e.category == FileCategory.apk
-                                                  ? ApkIconBox(apkPath: e.path, size: 42)
-                                                  : Icon(e.isDirectory ? Icons.folder_rounded : Icons.insert_drive_file_rounded, color: accent, size: 34),
+                                              : e.category == FileCategory.video
+                                                  ? ClipRRect(
+                                                      borderRadius: BorderRadius.circular(7),
+                                                      child: SizedBox.expand(child: VideoThumbBox(videoPath: e.path, accentColor: accent)),
+                                                    )
+                                                  : e.category == FileCategory.apk
+                                                      ? ApkIconBox(apkPath: e.path, size: 42)
+                                                      : Icon(e.isDirectory ? Icons.folder_rounded : Icons.insert_drive_file_rounded, color: accent, size: 34),
                                         ),
                                       ),
                                       Padding(
@@ -733,9 +743,19 @@ class _FileCollectionScreenState extends State<FileCollectionScreen> {
                             itemBuilder: (_, idx) {
                               final e = visible[idx];
                               return ListTile(
-                                leading: e.category == FileCategory.apk
-                                    ? ApkIconBox(apkPath: e.path, size: 34)
-                                    : Icon(e.isDirectory ? Icons.folder_rounded : Icons.insert_drive_file_rounded, color: accent),
+                                leading: e.category == FileCategory.image
+                                    ? ClipRRect(
+                                        borderRadius: BorderRadius.circular(6),
+                                        child: Image.file(File(e.path), width: 42, height: 42, fit: BoxFit.cover, cacheWidth: 120, errorBuilder: (_, __, ___) => Icon(Icons.image_rounded, color: accent)),
+                                      )
+                                    : e.category == FileCategory.video
+                                        ? ClipRRect(
+                                            borderRadius: BorderRadius.circular(6),
+                                            child: SizedBox(width: 48, height: 36, child: VideoThumbBox(videoPath: e.path, accentColor: accent)),
+                                          )
+                                        : e.category == FileCategory.apk
+                                            ? ApkIconBox(apkPath: e.path, size: 34)
+                                            : Icon(e.isDirectory ? Icons.folder_rounded : Icons.insert_drive_file_rounded, color: accent),
                                 title: Text(e.name, style: const TextStyle(color: Colors.white, fontSize: 13), overflow: TextOverflow.ellipsis),
                                 subtitle: Text(
                                   '${e.isDirectory ? "Folder" : formatBytes(e.size)} • ${p.dirname(e.path)}',
@@ -1176,7 +1196,7 @@ class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObse
                       Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Text('VOID SPACE v0.12.1', style: TextStyle(color: accent, fontWeight: FontWeight.w900, fontSize: 15, letterSpacing: 1.4)),
+                          Text('VOID SPACE v0.13', style: TextStyle(color: accent, fontWeight: FontWeight.w900, fontSize: 15, letterSpacing: 1.4)),
                           const Text('Offline All-in-One Utility Suite', style: TextStyle(color: Colors.white54, fontSize: 11)),
                         ],
                       ),

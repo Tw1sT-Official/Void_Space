@@ -243,7 +243,7 @@ class MainActivity : FlutterFragmentActivity() {
                     ioScope.launch {
                         try {
                             val srcApk = File(applicationInfo.sourceDir)
-                            val outApk = File(cacheDir, "VoidSpace_v0.12.1.apk")
+                            val outApk = File(cacheDir, "VoidSpace_v0.13.apk")
                             srcApk.copyTo(outApk, overwrite = true)
                             withContext(Dispatchers.Main) {
                                 shareFilesExternal(listOf(outApk.absolutePath))
@@ -634,10 +634,44 @@ class MainActivity : FlutterFragmentActivity() {
                     result.success(true)
                 }
                 "audioSetModes" -> {
-                    VoidAudioService.isLoopingTrack = call.argument<Boolean>("loop") ?: false
-                    VoidAudioService.isShuffleOn = call.argument<Boolean>("shuffle") ?: false
-                    try { VoidAudioService.mediaPlayer?.isLooping = VoidAudioService.isLoopingTrack } catch (_: Exception) {}
+                    val modeArg = call.argument<Int>("loopMode")
+                    val legacyLoop = call.argument<Boolean>("loop") ?: false
+                    VoidAudioService.loopMode = (modeArg ?: if (legacyLoop) 2 else 0).coerceIn(0, 2)
+                    val newShuffle = call.argument<Boolean>("shuffle") ?: false
+                    val shuffleChanged = (newShuffle != VoidAudioService.isShuffleOn)
+                    VoidAudioService.isShuffleOn = newShuffle
+                    if (newShuffle && shuffleChanged) {
+                        VoidAudioService.rebuildShuffleDeck(VoidAudioService.currentIndex)
+                    }
+                    try { VoidAudioService.mediaPlayer?.isLooping = (VoidAudioService.loopMode == 2) } catch (_: Exception) {}
                     result.success(true)
+                }
+                "audioGetEmbeddedArt" -> {
+                    val path = call.argument<String>("path")
+                    if (path.isNullOrBlank()) {
+                        result.success(null)
+                    } else {
+                        ioScope.launch {
+                            var outPath: String? = null
+                            try {
+                                val hash = path.hashCode().toUInt().toString(16)
+                                val cacheFile = File(cacheDir, "art_$hash.jpg")
+                                if (cacheFile.exists() && cacheFile.length() > 0L) {
+                                    outPath = cacheFile.absolutePath
+                                } else {
+                                    val mmr = MediaMetadataRetriever()
+                                    mmr.setDataSource(path)
+                                    val artBytes = mmr.embeddedPicture
+                                    mmr.release()
+                                    if (artBytes != null && artBytes.isNotEmpty()) {
+                                        FileOutputStream(cacheFile).use { it.write(artBytes) }
+                                        outPath = cacheFile.absolutePath
+                                    }
+                                }
+                            } catch (_: Exception) {}
+                            withContext(Dispatchers.Main) { result.success(outPath) }
+                        }
+                    }
                 }
                 "audioAddToQueue" -> {
                     val path = call.argument<String>("path")
@@ -665,9 +699,12 @@ class MainActivity : FlutterFragmentActivity() {
                         "isPlaying" to VoidAudioService.isPlaying(),
                         "positionMs" to VoidAudioService.positionMs(),
                         "durationMs" to VoidAudioService.durationMs(),
-                        "loop" to VoidAudioService.isLoopingTrack,
+                        "loop" to (VoidAudioService.loopMode > 0),
+                        "loopMode" to VoidAudioService.loopMode,
                         "shuffle" to VoidAudioService.isShuffleOn,
                         "playlistSize" to VoidAudioService.playlist.size,
+                        "playlist" to VoidAudioService.playlist.toList(),
+                        "playedHistory" to VoidAudioService.playedHistory.toList(),
                         "queueSize" to VoidAudioService.upNextQueue.size,
                         "fft" to VoidAudioService.fftBands.toList()
                     ))
@@ -1198,7 +1235,29 @@ class MainActivity : FlutterFragmentActivity() {
     }
 
     private fun playIntroAudio() {
-        // Handled in Flutter via audioplayers (assets/twist_intro_audio.wav) per official 6.0s Tw1sT Intro kit.
+        runOnUiThread {
+            try {
+                stopIntroAudio()
+                val mp = MediaPlayer().apply {
+                    setAudioAttributes(
+                        android.media.AudioAttributes.Builder()
+                            .setUsage(android.media.AudioAttributes.USAGE_MEDIA)
+                            .setContentType(android.media.AudioAttributes.CONTENT_TYPE_MUSIC)
+                            .build()
+                    )
+                    val afd = resources.openRawResourceFd(R.raw.twist_intro_audio)
+                    setDataSource(afd.fileDescriptor, afd.startOffset, afd.length)
+                    afd.close()
+                    prepare()
+                    setOnCompletionListener {
+                        try { it.release() } catch (_: Exception) {}
+                        if (introPlayer === it) introPlayer = null
+                    }
+                    start()
+                }
+                introPlayer = mp
+            } catch (_: Exception) {}
+        }
     }
 
     private fun stopIntroAudio() {

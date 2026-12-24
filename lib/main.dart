@@ -1,4 +1,3 @@
-import 'package:audioplayers/audioplayers.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'engine/void_state.dart';
@@ -25,7 +24,6 @@ class _VoidSpaceAppState extends State<VoidSpaceApp> {
   final VoidState _state = VoidState();
   final TransferService _transfer = TransferService();
   final ValueNotifier<bool> _unlocked = ValueNotifier<bool>(true);
-  final AudioPlayer _introPlayer = AudioPlayer();
 
   @override
   void initState() {
@@ -58,7 +56,6 @@ class _VoidSpaceAppState extends State<VoidSpaceApp> {
   @override
   void dispose() {
     _state.removeListener(_onThemeChange);
-    _introPlayer.dispose();
     _unlocked.dispose();
     _state.dispose();
     _transfer.dispose();
@@ -115,12 +112,8 @@ class _VoidSpaceAppState extends State<VoidSpaceApp> {
       home: widget.showSplash
           ? Tw1sTSplashScreen(
               logoAssetPath: 'assets/twist-logo-web.png',
-              onStartAudio: () {
-                _introPlayer.play(AssetSource('twist_intro_audio.wav'));
-              },
-              onStopAudio: () {
-                _introPlayer.stop();
-              },
+              onStartAudio: NativeBridge.playIntroAudio,
+              onStopAudio: NativeBridge.stopIntroAudio,
               nextScreen: host,
             )
           : host,
