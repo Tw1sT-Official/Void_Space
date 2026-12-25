@@ -69,7 +69,7 @@ class VoidState extends ChangeNotifier {
 
   // Customizable Home Layout
   List<String> homeSectionOrder = ['quick', 'features', 'tools', 'recent'];
-  List<String> homeQuickTiles = ['images', 'videos', 'audio', 'documents', 'apks', 'downloads'];
+  List<String> homeQuickTiles = ['images', 'videos', 'audio', 'documents', 'apks', 'downloads', 'note'];
 
   // Universal Resume / Recently Used State across ALL subsystems
   String? lastVideoPath;
@@ -304,7 +304,14 @@ class VoidState extends ChangeNotifier {
     appLockType = prefs.getString('appLockType') ?? 'any';
     lastUnlockDate = prefs.getString('lastUnlockDate') ?? '';
     homeSectionOrder = prefs.getStringList('homeSectionOrder') ?? ['quick', 'features', 'tools', 'recent'];
-    homeQuickTiles = prefs.getStringList('homeQuickTiles') ?? ['images', 'videos', 'audio', 'documents', 'apks', 'downloads'];
+    homeQuickTiles = prefs.getStringList('homeQuickTiles') ?? ['images', 'videos', 'audio', 'documents', 'apks', 'downloads', 'note'];
+    if (!(prefs.getBool('v014_addedNoteTile') ?? false)) {
+      if (!homeQuickTiles.contains('note')) {
+        homeQuickTiles.add('note');
+        prefs.setStringList('homeQuickTiles', homeQuickTiles);
+      }
+      prefs.setBool('v014_addedNoteTile', true);
+    }
     edgeHandleYFraction = prefs.getDouble('edgeHandleYFraction') ?? 0.48;
 
     lastVideoPath = prefs.getString('lastVideoPath');
@@ -1279,18 +1286,47 @@ class VoidState extends ChangeNotifier {
     if (isProtectedPath(oldPath)) return 'Protected system/storage folder cannot be renamed.';
     final trimmed = newName.trim();
     if (trimmed.isEmpty) return 'Invalid name.';
+    if (RegExp(r'[\\/:*?"<>|]').hasMatch(trimmed)) {
+      return 'Name cannot contain \\ / : * ? " < > |';
+    }
     final newPath = p.join(p.dirname(oldPath), trimmed);
     if (oldPath == newPath) return 'Unchanged.';
     if (File(newPath).existsSync() || Directory(newPath).existsSync()) {
       return 'An item with that name already exists.';
     }
-    await _renameEntity(oldPath, newPath);
+    try {
+      await _renameEntity(oldPath, newPath);
+    } catch (e) {
+      return 'Rename failed: $e';
+    }
+
+    // Keep cached media, favorites, recents, and bookmarks in sync
+    _cachedVideos = null;
+    _cachedAudio = null;
+    final favIdx = favoriteAudioPaths.indexOf(oldPath);
+    if (favIdx >= 0) favoriteAudioPaths[favIdx] = newPath;
+    final recIdx = recentAudioPaths.indexOf(oldPath);
+    if (recIdx >= 0) recentAudioPaths[recIdx] = newPath;
+    final bmIdx = bookmarks.indexOf(oldPath);
+    if (bmIdx >= 0) bookmarks[bmIdx] = newPath;
+    if (lastAudioPath == oldPath) lastAudioPath = newPath;
+    if (lastVideoPath == oldPath) lastVideoPath = newPath;
+    if (lastReaderPath == oldPath) lastReaderPath = newPath;
+    if (lastEditorPath == oldPath) lastEditorPath = newPath;
+    final art = customAlbumArt.remove(oldPath);
+    if (art != null) customAlbumArt[newPath] = art;
+    final lyrics = songLyrics.remove(oldPath);
+    if (lyrics != null) songLyrics[newPath] = lyrics;
+    _savePrefs();
+
     _pushUndo(UndoAction(
       type: UndoActionType.rename,
       label: 'Rename to "$trimmed"',
       pairs: [PathPair(oldPath, newPath)],
     ));
+    refreshRecentItems();
     await refreshCurrentTab();
+    notifyListeners();
     return 'Renamed to "$trimmed"';
   }
 

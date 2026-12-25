@@ -755,6 +755,10 @@ class _ExplorerShellState extends State<ExplorerShell> {
                 ),
               ),
               const Divider(color: Colors.white12),
+              _sheetTile(Icons.drive_file_move_outlined, entry.isDirectory ? 'Open Containing Folder' : 'Open in Folder', () {
+                Navigator.pop(ctx);
+                s.addTab(p.dirname(entry.path));
+              }),
               if (!entry.isDirectory) ...[
                 _sheetTile(Icons.open_in_new_rounded, 'Open With...', () {
                   Navigator.pop(ctx);
@@ -1764,9 +1768,9 @@ class _ExplorerShellState extends State<ExplorerShell> {
       case 'images':
         return _categoryTile(Icons.image_rounded, 'Images', const Color(0xFF00E5FF), () => _openCategory('Images', FileCategory.image));
       case 'videos':
-        return _categoryTile(Icons.movie_rounded, 'Videos', accent, () => _openCategory('Videos', FileCategory.video));
+        return _categoryTile(Icons.movie_rounded, 'Videos', accent, _openVision);
       case 'audio':
-        return _categoryTile(Icons.music_note_rounded, 'Audio', const Color(0xFF8338EC), () => _openCategory('Audio', FileCategory.audio));
+        return _categoryTile(Icons.music_note_rounded, 'Audio', const Color(0xFF8338EC), _openSound);
       case 'documents':
         return _categoryTile(Icons.description_rounded, 'Documents', const Color(0xFFFF7B00), () => _openCategory('Documents', FileCategory.document));
       case 'apks':

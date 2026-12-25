@@ -243,7 +243,7 @@ class MainActivity : FlutterFragmentActivity() {
                     ioScope.launch {
                         try {
                             val srcApk = File(applicationInfo.sourceDir)
-                            val outApk = File(cacheDir, "VoidSpace_v0.13.apk")
+                            val outApk = File(cacheDir, "VoidSpace_v0.14.apk")
                             srcApk.copyTo(outApk, overwrite = true)
                             withContext(Dispatchers.Main) {
                                 shareFilesExternal(listOf(outApk.absolutePath))

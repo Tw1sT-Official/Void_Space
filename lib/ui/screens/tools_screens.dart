@@ -1196,7 +1196,7 @@ class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObse
                       Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Text('VOID SPACE v0.13', style: TextStyle(color: accent, fontWeight: FontWeight.w900, fontSize: 15, letterSpacing: 1.4)),
+                          Text('VOID SPACE v0.14', style: TextStyle(color: accent, fontWeight: FontWeight.w900, fontSize: 15, letterSpacing: 1.4)),
                           const Text('Offline All-in-One Utility Suite', style: TextStyle(color: Colors.white54, fontSize: 11)),
                         ],
                       ),
