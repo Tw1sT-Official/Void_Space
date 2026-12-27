@@ -39,6 +39,7 @@ class VoidState extends ChangeNotifier {
   // Folder Contents & Selection
   List<FileEntry> currentEntries = [];
   bool isLoadingDir = false;
+  String? _loadedDirPath;
   String? dirError;
   final Set<String> selectedPaths = {};
 
@@ -1120,6 +1121,7 @@ class VoidState extends ChangeNotifier {
     final path = activeTab.path;
     if (path == null) {
       currentEntries = [];
+      _loadedDirPath = null;
       dirError = null;
       isLoadingDir = false;
       if (Platform.isAndroid && hasStoragePermission) {
@@ -1129,7 +1131,7 @@ class VoidState extends ChangeNotifier {
       return;
     }
 
-    isLoadingDir = true;
+    isLoadingDir = path != _loadedDirPath;
     dirError = null;
     notifyListeners();
 
@@ -1149,6 +1151,7 @@ class VoidState extends ChangeNotifier {
           } catch (_) {}
         }
         currentEntries = list;
+        _loadedDirPath = path;
         _sortEntries();
       }
     } catch (e) {

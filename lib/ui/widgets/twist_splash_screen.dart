@@ -15,7 +15,7 @@ class Tw1sTSplashScreen extends StatefulWidget {
   final Widget nextScreen;
   final Duration duration;
   final bool allowTapSkip;
-  final VoidCallback? onStartAudio;
+  final Future<void> Function()? onStartAudio;
   final VoidCallback? onStopAudio;
 
   const Tw1sTSplashScreen({
@@ -46,14 +46,25 @@ class _Tw1sTSplashScreenState extends State<Tw1sTSplashScreen>
     super.initState();
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
     _sparks = _buildSparks();
-    widget.onStartAudio?.call();
     _controller = AnimationController(vsync: this, duration: widget.duration)
       ..addStatusListener((status) {
         if (status == AnimationStatus.completed) {
           _goNext();
         }
-      })
-      ..forward();
+      });
+    _start();
+  }
+
+  /// Waits for the first frame, then the audio, so both begin together.
+  Future<void> _start() async {
+    await WidgetsBinding.instance.endOfFrame;
+    if (!mounted || _navigated) return;
+    try {
+      await widget.onStartAudio?.call().timeout(const Duration(seconds: 1));
+    } catch (e) {
+      debugPrint('Intro audio did not start: $e');
+    }
+    if (mounted && !_navigated) _controller.forward();
   }
 
   List<_Spark> _buildSparks() {

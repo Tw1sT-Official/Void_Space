@@ -28,8 +28,8 @@ android {
         applicationId = "com.tw1st.void_space"
         minSdk = 24
         targetSdk = 35
-        versionCode = 18
-        versionName = "0.14"
+        versionCode = 19
+        versionName = "0.15"
     }
 
     buildTypes {

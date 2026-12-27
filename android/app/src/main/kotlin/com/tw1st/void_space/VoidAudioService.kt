@@ -52,6 +52,7 @@ class VoidAudioService : Service() {
         @Volatile var loopMode: Int = 0
         @Volatile var isShuffleOn: Boolean = false
         @Volatile var mediaPlayer: MediaPlayer? = null
+        @Volatile var isPrepared: Boolean = false
 
         fun rebuildShuffleDeck(excludeIndex: Int = currentIndex) {
             synchronized(shuffleDeck) {
@@ -117,9 +118,9 @@ class VoidAudioService : Service() {
             } catch (_: Exception) {}
         }
 
-        fun isPlaying(): Boolean = try { mediaPlayer?.isPlaying == true } catch (_: Exception) { false }
-        fun positionMs(): Int = try { mediaPlayer?.currentPosition ?: 0 } catch (_: Exception) { 0 }
-        fun durationMs(): Int = try { mediaPlayer?.duration ?: 0 } catch (_: Exception) { 0 }
+        fun isPlaying(): Boolean = try { isPrepared && mediaPlayer?.isPlaying == true } catch (_: Exception) { false }
+        fun positionMs(): Int = try { if (isPrepared) mediaPlayer?.currentPosition ?: 0 else 0 } catch (_: Exception) { 0 }
+        fun durationMs(): Int = try { if (isPrepared) mediaPlayer?.duration ?: 0 else 0 } catch (_: Exception) { 0 }
 
         fun addToQueue(path: String, playNext: Boolean) {
             synchronized(upNextQueue) {
@@ -183,7 +184,7 @@ class VoidAudioService : Service() {
             setPlaybackToLocal(AudioManager.STREAM_MUSIC)
             setCallback(object : MediaSessionCompat.Callback() {
                 override fun onPlay() {
-                    mediaPlayer?.let {
+                    mediaPlayer?.takeIf { isPrepared }?.let {
                         if (!it.isPlaying) {
                             cancelPauseAutoStop()
                             it.start()
@@ -192,7 +193,7 @@ class VoidAudioService : Service() {
                     }
                 }
                 override fun onPause() {
-                    mediaPlayer?.let {
+                    mediaPlayer?.takeIf { isPrepared }?.let {
                         if (it.isPlaying) {
                             it.pause()
                             schedulePauseAutoStop()
@@ -203,7 +204,7 @@ class VoidAudioService : Service() {
                 override fun onSkipToNext() { playNext() }
                 override fun onSkipToPrevious() { playPrev() }
                 override fun onSeekTo(pos: Long) {
-                    try { mediaPlayer?.seekTo(pos.toInt()); updateMediaStateAndNotif() } catch (_: Exception) {}
+                    try { mediaPlayer?.takeIf { isPrepared }?.seekTo(pos.toInt()); updateMediaStateAndNotif() } catch (_: Exception) {}
                 }
                 override fun onStop() {
                     stopPlayback()
@@ -240,7 +241,7 @@ class VoidAudioService : Service() {
                 }
             }
             ACTION_TOGGLE -> {
-                val mp = mediaPlayer
+                val mp = mediaPlayer?.takeIf { isPrepared }
                 if (mp != null) {
                     if (mp.isPlaying) {
                         mp.pause()
@@ -257,7 +258,7 @@ class VoidAudioService : Service() {
             ACTION_SEEK -> {
                 val pos = intent.getIntExtra("seekMs", 0)
                 try {
-                    mediaPlayer?.seekTo(pos)
+                    mediaPlayer?.takeIf { isPrepared }?.seekTo(pos)
                     updateMediaStateAndNotif()
                 } catch (_: Exception) {}
             }
@@ -374,6 +375,7 @@ class VoidAudioService : Service() {
         cancelPauseAutoStop()
         releaseVisualizer()
         requestMusicAudioFocus()
+        isPrepared = false
         try { mediaPlayer?.release() } catch (_: Exception) {}
         currentPath = path
         currentTitle = File(path).nameWithoutExtension
@@ -389,12 +391,18 @@ class VoidAudioService : Service() {
             setDataSource(path)
             isLooping = (loopMode == 2)
             setOnPreparedListener {
+                isPrepared = true
                 if (seekMs > 0 && seekMs < it.duration) it.seekTo(seekMs)
                 it.start()
                 attachVisualizer(it.audioSessionId)
                 updateMediaSessionMetadata(it.duration.toLong())
                 startForeground(NOTIF_ID, buildNotification())
                 VoidSoundPlayerWidget.updateAll(applicationContext)
+            }
+            setOnErrorListener { _, what, extra ->
+                android.util.Log.w("VoidAudioService", "Playback error what=$what extra=$extra path=$path")
+                android.widget.Toast.makeText(applicationContext, "Can't play this file", android.widget.Toast.LENGTH_SHORT).show()
+                true
             }
             setOnCompletionListener {
                 if (loopMode != 2) playNext(autoAdvance = true)
@@ -452,6 +460,7 @@ class VoidAudioService : Service() {
             mediaPlayer?.stop()
             mediaPlayer?.release()
         } catch (_: Exception) {}
+        isPrepared = false
         mediaPlayer = null
         currentPath = null
         stopForeground(STOP_FOREGROUND_REMOVE)

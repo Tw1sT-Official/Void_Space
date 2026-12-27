@@ -450,8 +450,7 @@ class MainActivity : FlutterFragmentActivity() {
                     result.success(true)
                 }
                 "playIntroAudio" -> {
-                    playIntroAudio()
-                    result.success(true)
+                    playIntroAudio { result.success(true) }
                 }
                 "stopIntroAudio" -> {
                     stopIntroAudio()
@@ -1234,7 +1233,7 @@ class MainActivity : FlutterFragmentActivity() {
         }
     }
 
-    private fun playIntroAudio() {
+    private fun playIntroAudio(onStarted: () -> Unit) {
         runOnUiThread {
             try {
                 stopIntroAudio()
@@ -1256,7 +1255,10 @@ class MainActivity : FlutterFragmentActivity() {
                     start()
                 }
                 introPlayer = mp
-            } catch (_: Exception) {}
+            } catch (e: Exception) {
+                android.util.Log.w("VoidSpace", "Intro audio failed", e)
+            }
+            onStarted()
         }
     }
 

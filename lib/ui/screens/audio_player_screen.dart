@@ -668,9 +668,20 @@ class _AudioPlayerScreenState extends State<AudioPlayerScreen> with SingleTicker
         builder: (ctx) => AlertDialog(
           backgroundColor: const Color(0xFF101018),
           title: Text('ALBUM ART', style: TextStyle(color: widget.accentColor, fontWeight: FontWeight.w900, fontSize: 14)),
-          content: const Text('Choose a new image or reset to default cover art?', style: TextStyle(color: Colors.white70, fontSize: 13)),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text('Choose a new image or reset to default cover art?', style: TextStyle(color: Colors.white70, fontSize: 13)),
+              const SizedBox(height: 8),
+              TextButton.icon(
+                onPressed: () => Navigator.pop(ctx, 'clear'),
+                icon: const Icon(Icons.restore_rounded, size: 18, color: Colors.redAccent),
+                label: const Text('Reset to default', style: TextStyle(color: Colors.redAccent)),
+              ),
+            ],
+          ),
           actions: [
-            TextButton(onPressed: () => Navigator.pop(ctx, 'clear'), child: const Text('RESET', style: TextStyle(color: Colors.redAccent))),
             TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('CANCEL', style: TextStyle(color: Colors.white54))),
             ElevatedButton(
               style: ElevatedButton.styleFrom(backgroundColor: widget.accentColor, foregroundColor: Colors.white),
@@ -889,11 +900,6 @@ class _AudioPlayerScreenState extends State<AudioPlayerScreen> with SingleTicker
           ),
         ),
         actions: [
-          if (existing.isNotEmpty)
-            TextButton(
-              onPressed: () => Navigator.pop(ctx, ''),
-              child: const Text('CLEAR', style: TextStyle(color: Colors.redAccent)),
-            ),
           TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('CANCEL', style: TextStyle(color: Colors.white54))),
           ElevatedButton(
             style: ElevatedButton.styleFrom(backgroundColor: accent, foregroundColor: Colors.white),

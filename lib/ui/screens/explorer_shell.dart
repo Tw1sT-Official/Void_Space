@@ -873,14 +873,6 @@ class _ExplorerShellState extends State<ExplorerShell> {
             ],
           ),
           actions: [
-            TextButton(
-              onPressed: () {
-                s.clearClipboard();
-                Navigator.pop(ctx);
-                _toast('Clipboard cleared.');
-              },
-              child: const Text('CLEAR CLIPBOARD', style: TextStyle(color: Colors.redAccent)),
-            ),
             ElevatedButton(
               style: ElevatedButton.styleFrom(backgroundColor: accent, foregroundColor: Colors.white),
               onPressed: () => Navigator.pop(ctx),
@@ -943,13 +935,6 @@ class _ExplorerShellState extends State<ExplorerShell> {
             ],
           ),
           actions: [
-            TextButton(
-              onPressed: () {
-                s.clearClipboard();
-                Navigator.pop(ctx, 'clear');
-              },
-              child: const Text('CLEAR', style: TextStyle(color: Colors.redAccent)),
-            ),
             TextButton(onPressed: () => Navigator.pop(ctx, 'cancel'), child: const Text('CANCEL', style: TextStyle(color: Colors.white54))),
             ElevatedButton(
               style: ElevatedButton.styleFrom(backgroundColor: accent, foregroundColor: Colors.white),
@@ -963,8 +948,6 @@ class _ExplorerShellState extends State<ExplorerShell> {
 
     if (action == 'paste') {
       _toast(await s.pasteClipboard(conflictMode: conflictMode));
-    } else if (action == 'clear') {
-      _toast('Clipboard cleared.');
     }
   }
 
@@ -1117,20 +1100,37 @@ class _ExplorerShellState extends State<ExplorerShell> {
                 crossAxisAlignment: CrossAxisAlignment.end,
                 children: [
                   if (s.clipboardPaths.isNotEmpty) ...[
-                    FloatingActionButton.extended(
-                      heroTag: 'clipboard_fab',
-                      backgroundColor: const Color(0xFF14141F),
-                      foregroundColor: accent,
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(14),
-                        side: BorderSide(color: accent, width: 1.5),
-                      ),
-                      onPressed: () => _onClipboardFabTap(s, accent),
-                      icon: Icon(s.clipboardIsCut ? Icons.content_cut_rounded : Icons.content_paste_rounded, size: 19),
-                      label: Text(
-                        '${s.clipboardIsCut ? "MOVE" : "COPY"} (${s.clipboardPaths.length})',
-                        style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 11),
-                      ),
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        FloatingActionButton.small(
+                          heroTag: 'clipboard_discard_fab',
+                          tooltip: 'Discard selection',
+                          backgroundColor: const Color(0xFF14141F),
+                          foregroundColor: Colors.white70,
+                          onPressed: () {
+                            s.clearClipboard();
+                            _toast('Selection discarded.');
+                          },
+                          child: const Icon(Icons.close_rounded, size: 20),
+                        ),
+                        const SizedBox(width: 8),
+                        FloatingActionButton.extended(
+                          heroTag: 'clipboard_fab',
+                          backgroundColor: const Color(0xFF14141F),
+                          foregroundColor: accent,
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(14),
+                            side: BorderSide(color: accent, width: 1.5),
+                          ),
+                          onPressed: () => _onClipboardFabTap(s, accent),
+                          icon: Icon(s.clipboardIsCut ? Icons.content_cut_rounded : Icons.content_paste_rounded, size: 19),
+                          label: Text(
+                            '${s.clipboardIsCut ? "MOVE" : "COPY"} (${s.clipboardPaths.length})',
+                            style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 11),
+                          ),
+                        ),
+                      ],
                     ),
                     const SizedBox(height: 10),
                   ],
@@ -2145,6 +2145,7 @@ class _ExplorerShellState extends State<ExplorerShell> {
         color: accent,
         onRefresh: s.refreshCurrentTab,
         child: GridView.builder(
+          key: PageStorageKey<String>('grid:${s.activeTab.path}'),
           physics: const AlwaysScrollableScrollPhysics(),
           padding: const EdgeInsets.fromLTRB(10, 10, 10, 76),
           gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
@@ -2164,6 +2165,7 @@ class _ExplorerShellState extends State<ExplorerShell> {
       color: accent,
       onRefresh: s.refreshCurrentTab,
       child: ListView.separated(
+        key: PageStorageKey<String>('list:${s.activeTab.path}'),
         physics: const AlwaysScrollableScrollPhysics(),
         padding: const EdgeInsets.only(bottom: 76),
         itemCount: s.currentEntries.length,
