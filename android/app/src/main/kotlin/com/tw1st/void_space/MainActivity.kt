@@ -642,7 +642,7 @@ class MainActivity : FlutterFragmentActivity() {
                     if (newShuffle && shuffleChanged) {
                         VoidAudioService.rebuildShuffleDeck(VoidAudioService.currentIndex)
                     }
-                    try { VoidAudioService.mediaPlayer?.isLooping = (VoidAudioService.loopMode == 2) } catch (_: Exception) {}
+                    try { if (VoidAudioService.isPrepared) VoidAudioService.mediaPlayer?.isLooping = (VoidAudioService.loopMode == 2) } catch (_: Exception) {}
                     result.success(true)
                 }
                 "audioGetEmbeddedArt" -> {

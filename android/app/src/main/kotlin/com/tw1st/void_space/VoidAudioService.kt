@@ -392,6 +392,7 @@ class VoidAudioService : Service() {
             isLooping = (loopMode == 2)
             setOnPreparedListener {
                 isPrepared = true
+                it.isLooping = (loopMode == 2)
                 if (seekMs > 0 && seekMs < it.duration) it.seekTo(seekMs)
                 it.start()
                 attachVisualizer(it.audioSessionId)
@@ -400,6 +401,7 @@ class VoidAudioService : Service() {
                 VoidSoundPlayerWidget.updateAll(applicationContext)
             }
             setOnErrorListener { _, what, extra ->
+                isPrepared = false
                 android.util.Log.w("VoidAudioService", "Playback error what=$what extra=$extra path=$path")
                 android.widget.Toast.makeText(applicationContext, "Can't play this file", android.widget.Toast.LENGTH_SHORT).show()
                 true

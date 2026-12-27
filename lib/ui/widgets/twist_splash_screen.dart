@@ -57,7 +57,7 @@ class _Tw1sTSplashScreenState extends State<Tw1sTSplashScreen>
 
   /// Waits for the first frame, then the audio, so both begin together.
   Future<void> _start() async {
-    await WidgetsBinding.instance.endOfFrame;
+    await WidgetsBinding.instance.waitUntilFirstFrameRasterized;
     if (!mounted || _navigated) return;
     try {
       await widget.onStartAudio?.call().timeout(const Duration(seconds: 1));
