@@ -230,7 +230,7 @@ Future<String?> showDirectoryPickerDialog(BuildContext context, VoidState state)
               ElevatedButton(
                 style: ElevatedButton.styleFrom(backgroundColor: accent, foregroundColor: Colors.white),
                 onPressed: () => Navigator.pop(ctx, currentPath),
-                child: const Text('SELECT THIS FOLDER', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 11)),
+                child: const Text('SELECT', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 11)),
               ),
           ],
         );

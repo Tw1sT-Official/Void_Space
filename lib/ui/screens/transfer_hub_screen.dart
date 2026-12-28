@@ -166,7 +166,7 @@ class _TransferHubScreenState extends State<TransferHubScreen> with SingleTicker
                   Navigator.pop(ctx);
                   NativeBridge.openLocationSettings();
                 },
-                child: const Text('ENABLE LOCATION'),
+                child: const Text('ENABLE'),
               ),
             ],
           ),
