@@ -9,6 +9,7 @@ import 'package:permission_handler/permission_handler.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../models/void_models.dart';
 import '../services/native_bridge.dart';
+import 'paste_job.dart';
 
 enum BackgroundMode { twistDark, solidColor, gradient, image }
 
@@ -1383,56 +1384,132 @@ class VoidState extends ChangeNotifier {
     return conflicts;
   }
 
+  /// The copy/move in progress, or null.
+  PasteJob? pasteJob;
+
   /// conflictMode: 'overwrite' | 'rename' (keep both) | 'skip'
   Future<String> pasteClipboard({String conflictMode = 'rename'}) async {
     final destDir = activeTab.path;
+    if (pasteJob != null) return 'Another copy or move is still running.';
     if (destDir == null || clipboardPaths.isEmpty) return 'Nothing to paste.';
 
+    final clipboard = clipboardPaths;
+    final sources = List<String>.of(clipboard);
+    final isCut = clipboardIsCut;
+    final job = PasteJob(isCut: isCut, totalItems: sources.length);
+    pasteJob = job;
+    notifyListeners();
+
     final pairs = <PathPair>[];
+    final remaining = List<String>.of(sources);
     int skipped = 0;
-    for (final src in clipboardPaths) {
-      final name = p.basename(src);
-      var dest = p.join(destDir, name);
-      if (src == dest) {
-        if (clipboardIsCut) continue;
-        dest = _uniquePath(destDir, name);
-      } else if (File(dest).existsSync() || Directory(dest).existsSync()) {
-        if (conflictMode == 'skip') {
-          skipped++;
-          continue;
-        } else if (conflictMode == 'overwrite') {
-          try {
-            await _deleteEntity(dest);
-          } catch (_) {}
-        } else {
-          dest = _uniquePath(destDir, name);
-        }
+    int failed = 0;
+    try {
+      final sizes = <String, int>{};
+      for (final src in sources) {
+        sizes[src] = await PasteJob.sizeOf(src);
+        job.totalBytes += sizes[src]!;
       }
-      try {
-        if (clipboardIsCut) {
-          await _moveEntity(src, dest);
-        } else {
-          await _copyEntity(src, dest);
+
+      for (var i = 0; i < sources.length && !job.cancelRequested; i++) {
+        final src = sources[i];
+        final name = p.basename(src);
+        job.startItem(i + 1, name);
+        final sizeStart = job.doneBytes;
+        var dest = p.join(destDir, name);
+        var replace = false;
+
+        if (!File(src).existsSync() && !Directory(src).existsSync()) {
+          failed++;
+          remaining.remove(src);
+          continue;
         }
-        pairs.add(PathPair(src, dest));
-        recordRecentPath(dest);
-      } catch (_) {}
+        if (p.equals(src, destDir) || p.isWithin(src, destDir)) {
+          failed++; // a folder cannot be pasted into itself
+          continue;
+        }
+        if (p.equals(src, dest)) {
+          if (isCut) {
+            remaining.remove(src);
+            continue;
+          }
+          dest = _uniquePath(destDir, name);
+        } else if (File(dest).existsSync() || Directory(dest).existsSync()) {
+          if (conflictMode == 'skip') {
+            skipped++;
+            continue;
+          }
+          if (conflictMode == 'overwrite' && !p.isWithin(dest, src)) {
+            replace = true;
+          } else {
+            dest = _uniquePath(destDir, name);
+          }
+        }
+
+        // Copy under a temporary name so a cancel or error never damages
+        // the source or the item being replaced.
+        final temp = _uniquePath(destDir, '.$name.voidpart');
+        try {
+          var moved = false;
+          if (isCut && !replace) {
+            try {
+              await _renameEntity(src, dest);
+              moved = true;
+            } on FileSystemException catch (_) {
+              // Different storage volume: copy, then remove the source.
+            }
+          }
+          if (!moved) {
+            await job.copy(src, temp);
+            if (replace) await _deleteEntity(dest);
+            await _renameEntity(temp, dest);
+          }
+          pairs.add(PathPair(src, dest));
+          remaining.remove(src);
+          recordRecentPath(dest);
+          if (isCut && !moved) await _deleteEntity(src);
+        } on PasteCancelled {
+          await _discardPartial(temp);
+        } catch (e) {
+          debugPrint('Paste failed for $src: $e');
+          failed++;
+          await _discardPartial(temp);
+        }
+        job.doneBytes = sizeStart + sizes[src]!;
+      }
+
+      if (pairs.isNotEmpty) {
+        _pushUndo(UndoAction(
+          type: isCut ? UndoActionType.move : UndoActionType.copy,
+          label: '${isCut ? "Move" : "Copy"} ${pairs.length} item(s)',
+          pairs: pairs,
+        ));
+      }
+      // Keep unfinished items on the clipboard so a move can be retried.
+      if (isCut && identical(clipboardPaths, clipboard)) {
+        clipboardPaths = remaining;
+        if (remaining.isEmpty) clipboardIsCut = false;
+      }
+    } finally {
+      pasteJob = null;
+      job.finish();
+      await refreshCurrentTab();
+      notifyListeners();
     }
 
-    if (pairs.isNotEmpty) {
-      _pushUndo(UndoAction(
-        type: clipboardIsCut ? UndoActionType.move : UndoActionType.copy,
-        label: '${clipboardIsCut ? "Move" : "Copy"} ${pairs.length} item(s)',
-        pairs: pairs,
-      ));
+    final parts = <String>['${pairs.length} item(s) ${isCut ? "moved" : "copied"}'];
+    if (skipped > 0) parts.add('$skipped skipped');
+    if (failed > 0) parts.add('$failed failed');
+    if (job.cancelRequested) parts.add('cancelled');
+    return '${parts.join(', ')}.';
+  }
+
+  Future<void> _discardPartial(String temp) async {
+    try {
+      await _deleteEntity(temp);
+    } on FileSystemException catch (e) {
+      debugPrint('Could not remove partial copy $temp: $e');
     }
-    if (clipboardIsCut) {
-      clipboardPaths = [];
-      clipboardIsCut = false;
-    }
-    await refreshCurrentTab();
-    if (skipped > 0) return 'Pasted ${pairs.length} item(s), skipped $skipped.';
-    return '${pairs.length} item(s) pasted.';
   }
 
   Future<String> deletePaths(List<String> paths, {bool forcePermanent = false}) async {

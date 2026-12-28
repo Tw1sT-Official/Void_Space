@@ -5,6 +5,8 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
+import android.content.BroadcastReceiver
+import android.content.IntentFilter
 import android.content.Context
 import android.content.Intent
 import android.media.AudioAttributes
@@ -176,31 +178,73 @@ class VoidAudioService : Service() {
 
     override fun onBind(intent: Intent?): IBinder? = null
 
+    // Audio focus: one listener and request, reused so we never steal focus from ourselves.
+    private var hasAudioFocus = false
+    private var resumeOnFocusGain = false
+    private var focusRequest: AudioFocusRequest? = null
+
+    private val focusListener = AudioManager.OnAudioFocusChangeListener { change ->
+        when (change) {
+            AudioManager.AUDIOFOCUS_GAIN -> {
+                hasAudioFocus = true
+                mediaPlayer?.takeIf { isPrepared }?.setVolume(1f, 1f)
+                if (resumeOnFocusGain) resumePlayback()
+            }
+            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> {
+                hasAudioFocus = false
+                val wasPlaying = isPlaying() || !isPrepared || resumeOnFocusGain
+                pausePlayback(autoStop = false)
+                resumeOnFocusGain = wasPlaying
+            }
+            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK ->
+                mediaPlayer?.takeIf { isPrepared }?.setVolume(0.3f, 0.3f)
+            AudioManager.AUDIOFOCUS_LOSS -> {
+                hasAudioFocus = false
+                pausePlayback()
+            }
+        }
+    }
+
+    /** Headphones unplugged or Bluetooth disconnected. */
+    private var holdPlayback = false
+    private val noisyReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (intent?.action != AudioManager.ACTION_AUDIO_BECOMING_NOISY) return
+            if (!isPrepared) holdPlayback = true
+            pausePlayback()
+        }
+    }
+
+    private fun resumePlayback() {
+        holdPlayback = false
+        val mp = mediaPlayer?.takeIf { isPrepared } ?: return
+        if (!hasAudioFocus && !requestMusicAudioFocus()) return
+        resumeOnFocusGain = false
+        cancelPauseAutoStop()
+        mp.start()
+        updateMediaStateAndNotif()
+    }
+
+    private fun pausePlayback(autoStop: Boolean = true) {
+        resumeOnFocusGain = false
+        val mp = mediaPlayer?.takeIf { isPrepared } ?: return
+        if (mp.isPlaying) {
+            mp.pause()
+            if (autoStop) schedulePauseAutoStop()
+            updateMediaStateAndNotif()
+        }
+    }
+
     override fun onCreate() {
         super.onCreate()
+        registerReceiver(noisyReceiver, IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY))
         createChannel()
         mediaSession = MediaSessionCompat(this, "VoidSoundSession").apply {
             // Ensure hardware volume buttons adjust music stream smoothly even while screen is locked
             setPlaybackToLocal(AudioManager.STREAM_MUSIC)
             setCallback(object : MediaSessionCompat.Callback() {
-                override fun onPlay() {
-                    mediaPlayer?.takeIf { isPrepared }?.let {
-                        if (!it.isPlaying) {
-                            cancelPauseAutoStop()
-                            it.start()
-                            updateMediaStateAndNotif()
-                        }
-                    }
-                }
-                override fun onPause() {
-                    mediaPlayer?.takeIf { isPrepared }?.let {
-                        if (it.isPlaying) {
-                            it.pause()
-                            schedulePauseAutoStop()
-                            updateMediaStateAndNotif()
-                        }
-                    }
-                }
+                override fun onPlay() { resumePlayback() }
+                override fun onPause() { pausePlayback() }
                 override fun onSkipToNext() { playNext() }
                 override fun onSkipToPrevious() { playPrev() }
                 override fun onSeekTo(pos: Long) {
@@ -241,17 +285,7 @@ class VoidAudioService : Service() {
                 }
             }
             ACTION_TOGGLE -> {
-                val mp = mediaPlayer?.takeIf { isPrepared }
-                if (mp != null) {
-                    if (mp.isPlaying) {
-                        mp.pause()
-                        schedulePauseAutoStop()
-                    } else {
-                        cancelPauseAutoStop()
-                        mp.start()
-                    }
-                    updateMediaStateAndNotif()
-                }
+                if (isPlaying()) pausePlayback() else resumePlayback()
             }
             ACTION_NEXT -> playNext()
             ACTION_PREV -> playPrev()
@@ -349,32 +383,51 @@ class VoidAudioService : Service() {
         }
     }
 
-    private fun requestMusicAudioFocus() {
-        try {
+    private fun requestMusicAudioFocus(): Boolean {
+        hasAudioFocus = try {
             val am = getSystemService(Context.AUDIO_SERVICE) as AudioManager
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                val req = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
+            val result = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                val req = focusRequest ?: AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
                     .setAudioAttributes(
                         AudioAttributes.Builder()
                             .setUsage(AudioAttributes.USAGE_MEDIA)
                             .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
                             .build()
                     )
-                    .setAcceptsDelayedFocusGain(true)
-                    .setOnAudioFocusChangeListener { }
+                    .setOnAudioFocusChangeListener(focusListener)
                     .build()
+                    .also { focusRequest = it }
                 am.requestAudioFocus(req)
             } else {
                 @Suppress("DEPRECATION")
-                am.requestAudioFocus(null, AudioManager.STREAM_MUSIC, AudioManager.AUDIOFOCUS_GAIN)
+                am.requestAudioFocus(focusListener, AudioManager.STREAM_MUSIC, AudioManager.AUDIOFOCUS_GAIN)
             }
-        } catch (_: Exception) {}
+            result == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
+        } catch (e: Exception) {
+            android.util.Log.w("VoidAudioService", "Audio focus request failed", e)
+            false
+        }
+        return hasAudioFocus
+    }
+
+    private fun abandonMusicAudioFocus() {
+        val am = getSystemService(Context.AUDIO_SERVICE) as AudioManager
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            focusRequest?.let { am.abandonAudioFocusRequest(it) }
+        } else {
+            @Suppress("DEPRECATION")
+            am.abandonAudioFocus(focusListener)
+        }
+        hasAudioFocus = false
+        resumeOnFocusGain = false
     }
 
     private fun playTrack(path: String, seekMs: Int = 0) {
         cancelPauseAutoStop()
         releaseVisualizer()
         requestMusicAudioFocus()
+        holdPlayback = false
+        resumeOnFocusGain = false
         isPrepared = false
         try { mediaPlayer?.release() } catch (_: Exception) {}
         currentPath = path
@@ -394,7 +447,8 @@ class VoidAudioService : Service() {
                 isPrepared = true
                 it.isLooping = (loopMode == 2)
                 if (seekMs > 0 && seekMs < it.duration) it.seekTo(seekMs)
-                it.start()
+                // Stay paused if a call holds audio focus or headphones were just removed.
+                if (hasAudioFocus && !holdPlayback) it.start()
                 attachVisualizer(it.audioSessionId)
                 updateMediaSessionMetadata(it.duration.toLong())
                 startForeground(NOTIF_ID, buildNotification())
@@ -458,6 +512,7 @@ class VoidAudioService : Service() {
     private fun stopPlayback() {
         cancelPauseAutoStop()
         releaseVisualizer()
+        abandonMusicAudioFocus()
         try {
             mediaPlayer?.stop()
             mediaPlayer?.release()
@@ -558,6 +613,7 @@ class VoidAudioService : Service() {
     }
 
     override fun onDestroy() {
+        unregisterReceiver(noisyReceiver)
         stopPlayback()
         mediaSession?.isActive = false
         mediaSession?.release()

@@ -7,6 +7,8 @@ import '../../models/void_models.dart';
 import '../../services/native_bridge.dart';
 import '../../services/transfer_service.dart';
 import '../dialogs/batch_rename_dialog.dart';
+import '../dialogs/paste_progress_dialog.dart';
+import '../dialogs/rename_dialog.dart';
 import '../dialogs/custom_icon_dialog.dart';
 import '../dialogs/zip_peek_dialog.dart';
 import '../widgets/apk_icon_box.dart';
@@ -588,22 +590,11 @@ class _ExplorerShellState extends State<ExplorerShell> {
     final s = widget.state;
     if (targets.isEmpty) return;
     if (targets.length == 1) {
-      final ctrl = TextEditingController(text: targets.first.name);
-      final newName = await showDialog<String>(
-        context: context,
-        builder: (ctx) => AlertDialog(
-          backgroundColor: const Color(0xFF101018),
-          title: const Text('Rename', style: TextStyle(color: Colors.white, fontSize: 15)),
-          content: TextField(controller: ctrl, autofocus: true, style: const TextStyle(color: Colors.white)),
-          actions: [
-            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('CANCEL')),
-            ElevatedButton(
-              style: ElevatedButton.styleFrom(backgroundColor: s.accentColor, foregroundColor: Colors.white),
-              onPressed: () => Navigator.pop(ctx, ctrl.text),
-              child: const Text('RENAME', style: TextStyle(fontWeight: FontWeight.bold)),
-            ),
-          ],
-        ),
+      final newName = await showRenameDialog(
+        context,
+        originalName: targets.first.name,
+        isDirectory: targets.first.isDirectory,
+        accentColor: s.accentColor,
       );
       if (newName != null && newName.trim().isNotEmpty) {
         _toast(await s.renameSingle(targets.first.path, newName));
@@ -849,7 +840,17 @@ class _ExplorerShellState extends State<ExplorerShell> {
     );
   }
 
+  void _showPasteProgress(VoidState s, Color accent) {
+    final job = s.pasteJob;
+    if (job == null) return;
+    showDialog<void>(context: context, builder: (_) => PasteProgressDialog(job: job, accentColor: accent));
+  }
+
   Future<void> _onClipboardFabTap(VoidState s, Color accent) async {
+    if (s.pasteJob != null) {
+      _showPasteProgress(s, accent);
+      return;
+    }
     final count = s.clipboardPaths.length;
     final opLabel = s.clipboardIsCut ? 'Move' : 'Copy';
     final dest = s.activeTab.path;
@@ -947,7 +948,11 @@ class _ExplorerShellState extends State<ExplorerShell> {
     );
 
     if (action == 'paste') {
-      _toast(await s.pasteClipboard(conflictMode: conflictMode));
+      final result = s.pasteClipboard(conflictMode: conflictMode);
+      if (!mounted) return;
+      _showPasteProgress(s, accent);
+      final message = await result;
+      if (mounted) _toast(message);
     }
   }
 
@@ -1099,11 +1104,11 @@ class _ExplorerShellState extends State<ExplorerShell> {
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.end,
                 children: [
-                  if (s.clipboardPaths.isNotEmpty) ...[
+                  if (s.clipboardPaths.isNotEmpty || s.pasteJob != null) ...[
                     Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        FloatingActionButton.small(
+                        if (s.pasteJob == null) FloatingActionButton.small(
                           heroTag: 'clipboard_discard_fab',
                           tooltip: 'Discard selection',
                           backgroundColor: const Color(0xFF14141F),
@@ -1125,10 +1130,22 @@ class _ExplorerShellState extends State<ExplorerShell> {
                           ),
                           onPressed: () => _onClipboardFabTap(s, accent),
                           icon: Icon(s.clipboardIsCut ? Icons.content_cut_rounded : Icons.content_paste_rounded, size: 19),
-                          label: Text(
-                            '${s.clipboardIsCut ? "MOVE" : "COPY"} (${s.clipboardPaths.length})',
-                            style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 11),
-                          ),
+                          label: s.pasteJob == null
+                              ? Text(
+                                  '${s.clipboardIsCut ? "MOVE" : "COPY"} (${s.clipboardPaths.length})',
+                                  style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 11),
+                                )
+                              : ListenableBuilder(
+                                  listenable: s.pasteJob!,
+                                  builder: (_, __) {
+                                    final job = s.pasteJob;
+                                    final percent = job?.fraction;
+                                    return Text(
+                                      '${job?.isCut == true ? "MOVING" : "COPYING"} ${percent == null ? "" : "${(percent * 100).floor()}%"}',
+                                      style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 11),
+                                    );
+                                  },
+                                ),
                         ),
                       ],
                     ),

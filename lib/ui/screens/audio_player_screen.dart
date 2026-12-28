@@ -9,6 +9,7 @@ import '../../engine/void_state.dart';
 import '../../models/void_models.dart';
 import '../../services/native_bridge.dart';
 import '../widgets/media_folder_picker.dart';
+import '../dialogs/rename_dialog.dart';
 
 class AudioPlayerScreen extends StatefulWidget {
   final VoidState? state;
@@ -710,41 +711,24 @@ class _AudioPlayerScreenState extends State<AudioPlayerScreen> with SingleTicker
 
   Future<void> _renameCurrentTrack() async {
     if (_currentPath.isEmpty || !File(_currentPath).existsSync()) return;
-    final accent = widget.accentColor;
-    final ext = p.extension(_currentPath);
-    final ctrl = TextEditingController(text: p.basenameWithoutExtension(_currentPath));
-
-    final newName = await showDialog<String>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        backgroundColor: const Color(0xFF101018),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16), side: BorderSide(color: accent.withOpacity(0.5))),
-        title: Text('RENAME TRACK', style: TextStyle(color: accent, fontWeight: FontWeight.w900, fontSize: 14)),
-        content: TextField(
-          controller: ctrl,
-          autofocus: true,
-          style: const TextStyle(color: Colors.white),
-          decoration: InputDecoration(
-            suffixText: ext,
-            suffixStyle: const TextStyle(color: Colors.white54),
-            filled: true,
-            fillColor: const Color(0xFF08080D),
-            border: OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: BorderSide.none),
-          ),
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('CANCEL', style: TextStyle(color: Colors.white54))),
-          ElevatedButton(
-            style: ElevatedButton.styleFrom(backgroundColor: accent, foregroundColor: Colors.white),
-            onPressed: () => Navigator.pop(ctx, ctrl.text.trim()),
-            child: const Text('RENAME'),
-          ),
-        ],
-      ),
+    final newName = await showRenameDialog(
+      context,
+      originalName: p.basename(_currentPath),
+      isDirectory: false,
+      accentColor: widget.accentColor,
     );
+    if (newName == null || newName == p.basename(_currentPath)) return;
 
-    if (newName == null || newName.isEmpty) return;
-    final newPath = p.join(p.dirname(_currentPath), '$newName$ext');
+    final newPath = p.join(p.dirname(_currentPath), newName);
+    final problem = RegExp(r'[\\/:*?"<>|]').hasMatch(newName)
+        ? 'Name cannot contain \\ / : * ? " < > |'
+        : (File(newPath).existsSync() || Directory(newPath).existsSync())
+            ? 'An item with that name already exists.'
+            : null;
+    if (problem != null) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(problem)));
+      return;
+    }
     try {
       await File(_currentPath).rename(newPath);
       final oldArt = widget.state?.getAlbumArt(_currentPath);
