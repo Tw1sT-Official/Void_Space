@@ -527,6 +527,9 @@ class VoidState extends ChangeNotifier {
     refreshRecentItems();
   }
 
+  /// The entries that selection acts on: Home's Recent list, or the open folder.
+  List<FileEntry> get visibleEntries => activeTab.isHome ? recentEntries : currentEntries;
+
   void refreshRecentItems() {
     if (!hasStoragePermission) return;
     final seen = <String>{};
@@ -573,6 +576,7 @@ class VoidState extends ChangeNotifier {
 
     collected.sort((a, b) => b.$2.compareTo(a.$2));
     recentEntries = collected.take(15).map((e) => e.$1).toList();
+    if (activeTab.isHome) selectedPaths.retainAll(recentEntries.map((e) => e.path).toSet());
     notifyListeners();
   }
 
@@ -1125,6 +1129,7 @@ class VoidState extends ChangeNotifier {
       _loadedDirPath = null;
       dirError = null;
       isLoadingDir = false;
+      refreshRecentItems();
       if (Platform.isAndroid && hasStoragePermission) {
         primarySpace = await NativeBridge.getStorageInfo(primaryRoot);
       }
@@ -1200,7 +1205,7 @@ class VoidState extends ChangeNotifier {
   void selectAll() {
     selectedPaths
       ..clear()
-      ..addAll(currentEntries.map((e) => e.path));
+      ..addAll(visibleEntries.map((e) => e.path));
     notifyListeners();
   }
 
@@ -1307,6 +1312,7 @@ class VoidState extends ChangeNotifier {
     // Keep cached media, favorites, recents, and bookmarks in sync
     _cachedVideos = null;
     _cachedAudio = null;
+    if (recentEntries.any((e) => e.path == oldPath)) recordRecentPath(newPath);
     final favIdx = favoriteAudioPaths.indexOf(oldPath);
     if (favIdx >= 0) favoriteAudioPaths[favIdx] = newPath;
     final recIdx = recentAudioPaths.indexOf(oldPath);
@@ -1698,8 +1704,9 @@ class VoidState extends ChangeNotifier {
 
   // --- Built-in ZIP / Unzip with Optional Password & Subfolder Default ---
   Future<String> compressToZip(List<String> paths, String zipName, {String? password}) async {
-    final destDir = activeTab.path;
-    if (destDir == null || paths.isEmpty) return 'Nothing selected to compress.';
+    if (paths.isEmpty) return 'Nothing selected to compress.';
+    // From Home there is no open folder, so save next to the first item.
+    final destDir = activeTab.path ?? p.dirname(paths.first);
     final cleanName = zipName.toLowerCase().endsWith('.zip') ? zipName : '$zipName.zip';
     final outPath = _uniquePath(destDir, cleanName);
     final pwd = (password != null && password.isNotEmpty) ? password : null;

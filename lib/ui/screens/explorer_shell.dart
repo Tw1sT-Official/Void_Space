@@ -264,6 +264,17 @@ class _ExplorerShellState extends State<ExplorerShell> {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
+              if (single != null && s.activeTab.isHome) ...[
+                _sheetTile(Icons.drive_file_move_outlined, single.isDirectory ? 'Open Containing Folder' : 'Open in Folder', () {
+                  Navigator.pop(ctx);
+                  s.addTab(p.dirname(single.path));
+                }),
+                if (single.isDirectory)
+                  _sheetTile(Icons.open_in_new_rounded, 'Open in New Tab', () {
+                    Navigator.pop(ctx);
+                    s.addTab(single.path);
+                  }),
+              ],
               _sheetTile(Icons.folder_zip_rounded, 'Compress to ZIP', () {
                 Navigator.pop(ctx);
                 _runZipFlow(s.selectedPaths.toList());
@@ -1423,7 +1434,7 @@ class _ExplorerShellState extends State<ExplorerShell> {
   }
 
   Widget _buildSelectionHeaderBar(VoidState s, Color accent) {
-    final allSelected = s.currentEntries.isNotEmpty && s.selectedPaths.length == s.currentEntries.length;
+    final allSelected = s.visibleEntries.isNotEmpty && s.selectedPaths.length == s.visibleEntries.length;
     return Container(
       height: 42,
       padding: const EdgeInsets.symmetric(horizontal: 8),
@@ -1966,10 +1977,12 @@ class _ExplorerShellState extends State<ExplorerShell> {
               )
             else
               ...s.recentEntries.map((entry) {
+                final selecting = s.selectedPaths.isNotEmpty;
+                final selected = s.selectedPaths.contains(entry.path);
                 return Card(
-                  color: const Color(0xFF11111A).withOpacity(0.84),
+                  color: selected ? accent.withOpacity(0.18) : const Color(0xFF11111A).withOpacity(0.84),
                   margin: const EdgeInsets.only(bottom: 8),
-                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12), side: const BorderSide(color: Colors.white10)),
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12), side: BorderSide(color: selected ? accent : Colors.white10)),
                   child: ListTile(
                     dense: true,
                     leading: _buildEntryIcon(entry, size: 22),
@@ -1979,9 +1992,11 @@ class _ExplorerShellState extends State<ExplorerShell> {
                       style: const TextStyle(color: Colors.white38, fontSize: 10),
                       overflow: TextOverflow.ellipsis,
                     ),
-                    trailing: const Icon(Icons.chevron_right_rounded, color: Colors.white38, size: 18),
-                    onTap: () => _openEntry(entry, siblingList: s.recentEntries),
-                    onLongPress: () => _showItemSheet(entry),
+                    trailing: selecting
+                        ? Icon(selected ? Icons.check_circle_rounded : Icons.radio_button_unchecked_rounded, color: selected ? accent : Colors.white38, size: 18)
+                        : const Icon(Icons.chevron_right_rounded, color: Colors.white38, size: 18),
+                    onTap: () => selecting ? s.toggleSelect(entry.path) : _openEntry(entry, siblingList: s.recentEntries),
+                    onLongPress: () => s.toggleSelect(entry.path),
                   ),
                 );
               }),
@@ -2410,7 +2425,7 @@ class _ExplorerShellState extends State<ExplorerShell> {
 
   // Streamlined Bottom Multi-Select Bar: Copy | Cut | Rename | Share | Delete | More
   Widget _buildSelectionBar(VoidState s, Color accent) {
-    final selectedEntries = s.currentEntries.where((e) => s.selectedPaths.contains(e.path)).toList();
+    final selectedEntries = s.visibleEntries.where((e) => s.selectedPaths.contains(e.path)).toList();
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
       decoration: BoxDecoration(
