@@ -4,6 +4,7 @@ import 'package:path/path.dart' as p;
 import '../../engine/void_state.dart';
 import '../../models/void_models.dart';
 import '../../services/native_bridge.dart';
+import 'fast_scroll.dart';
 
 /// Shows a sheet to manage custom folders (Internal Storage & SD Card) for Void Vision or Void Sound.
 Future<bool> showMediaFolderManagerSheet(
@@ -185,7 +186,7 @@ Future<String?> showDirectoryPickerDialog(BuildContext context, VoidState state)
             width: double.maxFinite,
             height: 320,
             child: currentPath == null
-                ? ListView.separated(
+                ? FastScroll(key: ValueKey(currentPath), color: accent, builder: (scroll) => ListView.separated(controller: scroll, 
                     itemCount: roots.length,
                     separatorBuilder: (_, __) => const Divider(color: Colors.white10, height: 1),
                     itemBuilder: (_, i) {
@@ -200,11 +201,11 @@ Future<String?> showDirectoryPickerDialog(BuildContext context, VoidState state)
                         onTap: () => setDlg(() => currentPath = r),
                       );
                     },
-                  )
+                  ))
                 : dirs.isEmpty
                     ? Center(
                         child: Text(
-                          'No subfolders here.\nTap "SELECT THIS FOLDER" to add:\n$currentPath',
+                          'No subfolders here.\nTap "SELECT" to add:\n$currentPath',
                           textAlign: TextAlign.center,
                           style: const TextStyle(color: Colors.white54, fontSize: 12),
                         ),

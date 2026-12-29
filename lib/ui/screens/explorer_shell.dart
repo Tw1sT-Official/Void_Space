@@ -29,6 +29,7 @@ import 'void_note_screen.dart';
 import 'void_reader_screen.dart';
 import 'void_sound_hub.dart';
 import 'void_vision_hub.dart';
+import '../widgets/fast_scroll.dart';
 
 class ExplorerShell extends StatefulWidget {
   final VoidState state;
@@ -2161,7 +2162,7 @@ class _ExplorerShellState extends State<ExplorerShell> {
       return RefreshIndicator(
         color: accent,
         onRefresh: s.refreshCurrentTab,
-        child: GridView.builder(
+        child: FastScroll(key: ValueKey('grid:${s.activeTab.path}'), color: accent, builder: (scroll) => GridView.builder(controller: scroll, 
           key: PageStorageKey<String>('grid:${s.activeTab.path}'),
           physics: const AlwaysScrollableScrollPhysics(),
           padding: const EdgeInsets.fromLTRB(10, 10, 10, 76),
@@ -2173,7 +2174,7 @@ class _ExplorerShellState extends State<ExplorerShell> {
           ),
           itemCount: s.currentEntries.length,
           itemBuilder: (_, idx) => _buildGridCard(s.currentEntries[idx], s, accent),
-        ),
+        )),
       );
     }
 
@@ -2181,14 +2182,14 @@ class _ExplorerShellState extends State<ExplorerShell> {
     return RefreshIndicator(
       color: accent,
       onRefresh: s.refreshCurrentTab,
-      child: ListView.separated(
+      child: FastScroll(key: ValueKey('list:${s.activeTab.path}'), color: accent, builder: (scroll) => ListView.separated(controller: scroll, 
         key: PageStorageKey<String>('list:${s.activeTab.path}'),
         physics: const AlwaysScrollableScrollPhysics(),
         padding: const EdgeInsets.only(bottom: 76),
         itemCount: s.currentEntries.length,
         separatorBuilder: (_, __) => const Divider(color: Colors.white10, height: 1),
         itemBuilder: (_, idx) => _buildListRow(s.currentEntries[idx], s, accent, compact: compact),
-      ),
+      )),
     );
   }
 

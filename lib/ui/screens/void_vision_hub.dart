@@ -7,6 +7,7 @@ import '../../services/native_bridge.dart';
 import '../widgets/media_folder_picker.dart';
 import '../widgets/void_subsystem_shell.dart';
 import 'mx_video_player_screen.dart';
+import '../widgets/fast_scroll.dart';
 
 class VoidVisionHub extends StatefulWidget {
   final VoidState state;
@@ -251,7 +252,7 @@ class _VoidVisionHubState extends State<VoidVisionHub> with SingleTickerProvider
     return RefreshIndicator(
       color: accent,
       onRefresh: () => _loadFast(force: true),
-      child: ListView.separated(
+      child: FastScroll(color: accent, builder: (scroll) => ListView.separated(controller: scroll, 
         physics: const AlwaysScrollableScrollPhysics(),
         padding: const EdgeInsets.only(bottom: 84),
         itemCount: dirs.length,
@@ -266,7 +267,7 @@ class _VoidVisionHubState extends State<VoidVisionHub> with SingleTickerProvider
             onTap: () => setState(() => _selectedFolder = dir),
           );
         },
-      ),
+      )),
     );
   }
 
@@ -284,7 +285,7 @@ class _VoidVisionHubState extends State<VoidVisionHub> with SingleTickerProvider
     return RefreshIndicator(
       color: accent,
       onRefresh: () => _loadFast(force: true),
-      child: GridView.builder(
+      child: FastScroll(color: accent, builder: (scroll) => GridView.builder(controller: scroll, 
         physics: const AlwaysScrollableScrollPhysics(),
         padding: const EdgeInsets.fromLTRB(10, 10, 10, 84),
       gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
@@ -339,7 +340,7 @@ class _VoidVisionHubState extends State<VoidVisionHub> with SingleTickerProvider
           ),
         );
       },
-      ),
+      )),
     );
   }
 }

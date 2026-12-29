@@ -9,6 +9,7 @@ import '../../services/native_bridge.dart';
 import '../widgets/media_folder_picker.dart';
 import '../widgets/void_subsystem_shell.dart';
 import 'audio_player_screen.dart';
+import '../widgets/fast_scroll.dart';
 
 class VoidSoundHub extends StatefulWidget {
   final VoidState state;
@@ -429,7 +430,7 @@ class _VoidSoundHubState extends State<VoidSoundHub> with SingleTickerProviderSt
     if (list.isEmpty) {
       return const Center(child: Text('No audio files found.', style: TextStyle(color: Colors.white54)));
     }
-    return ListView.separated(
+    return FastScroll(color: accent, builder: (scroll) => ListView.separated(controller: scroll, 
       padding: const EdgeInsets.only(bottom: 84),
       itemCount: list.length,
       separatorBuilder: (_, __) => const Divider(color: Colors.white10, height: 1),
@@ -474,7 +475,7 @@ class _VoidSoundHubState extends State<VoidSoundHub> with SingleTickerProviderSt
           onTap: () => _openPlayer(list, idx),
         );
       },
-    );
+    ));
   }
 
   Widget _buildFolderList(List<FileEntry> list, Color accent) {
@@ -486,7 +487,7 @@ class _VoidSoundHubState extends State<VoidSoundHub> with SingleTickerProviderSt
     if (dirs.isEmpty) {
       return const Center(child: Text('No audio folders found.', style: TextStyle(color: Colors.white54)));
     }
-    return ListView.separated(
+    return FastScroll(color: accent, builder: (scroll) => ListView.separated(controller: scroll, 
       itemCount: dirs.length,
       separatorBuilder: (_, __) => const Divider(color: Colors.white10, height: 1),
       itemBuilder: (_, idx) {
@@ -499,6 +500,6 @@ class _VoidSoundHubState extends State<VoidSoundHub> with SingleTickerProviderSt
           onTap: () => setState(() => _selectedFolder = dir),
         );
       },
-    );
+    ));
   }
 }
